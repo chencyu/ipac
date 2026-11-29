@@ -14,7 +14,7 @@ Each data value, meaning, contract, and rationale has one authoritative home; ev
 
 ## Shape Before Processing
 
-Choose data structures before algorithms: put behavior where its data lives and seek a representation that removes traversal complexity or branches. For research, shape the taxonomy or schema before analysis. Define components and communication before implementation so intent is expressed once by the architecture, not reinvented by each function.
+Choose data structures before algorithms: put behavior where its data lives and seek a representation that removes traversal complexity or branches. For research, shape the taxonomy or schema before analysis. Sketch components and communication before implementation so intent is expressed once by the architecture, not reinvented by each function.
 
 ## Boundaries
 
@@ -30,4 +30,10 @@ Shape representation and layout for the dominant access pattern while naming the
 
 Solve the requirement in front of you, not one development has not reached: an unreached requirement cannot be validated, and building for it fixes the design around a use that may never arrive. Generalize only when a second concrete use simplifies actual work, never for hypothetical reuse. Narrow the problem to what is being solved now, then solve that completely.
 
-Restraint never licenses a worse solution. A clean structure and the right representation belong inside every scope, never to a later one; a branchy shortcut is unfinished work, not economy. Take the best solution the scope admits, preferring one a later requirement can extend over one that must be torn out. That preference is not a licence for hypothetical reuse: leave the seam, never build the mechanism behind it.
+Restraint never licenses a worse solution: at every point a design owes the cleanest structure the observations in hand admit, and a branch those observations already let it dissolve is unfinished work, not economy. Where a requirement is in sight but not reached, leave the seam, never build the mechanism behind it.
+
+## Convergence
+
+A design is a claim about what its uses need, and only use tests it. Design first, expecting the design to be wrong wherever it has not been used, then build against it and re-extract it from what the work required, again each time use shows more. The design is provisional and the work is not: work done as a throwaway skips the constraints that would have shown a need. A contract shared between parties is tested only by each party's own work from its own position: one author working every side settles in imagination the conflicts that would have shown what each needs.
+
+The clean structure and the right representation are where this converges, not what the first design must already be. A first design is rough from what is not yet known; a shortcut is rough against what is already known.
