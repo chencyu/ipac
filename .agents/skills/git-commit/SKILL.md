@@ -8,7 +8,23 @@ user-invocable: false
 
 Shape history for its future reader, not its author.
 
-- The diff carries only what changed. Before writing the message, recover the why from the session: the request or symptom that started the work, the constraints and corrections the user imposed, and the approaches abandoned. Reconcile that account against the staged diff — a claim absent from the diff is misattributed; a staged change the account does not explain belongs in another commit.
+## Recover the why
+
+The diff carries only what changed; recover the why before writing the message. Choose the method per hunk: a hunk the session observed, reasoned about, or produced is induced from the session; any other hunk is inferred from the code. A session about other work is not evidence for the diff; never attribute its topic to hunks it did not touch.
+
+**Induce from the session:** collect the request or symptom that started the work, the constraints and corrections the user imposed, and the approaches abandoned.
+
+**Infer from the code:**
+
+1. For each hunk, find an input or state that behaves differently before and after; that difference is the candidate symptom.
+2. Name the property the new code enforces from what it adds — guards, checks, tests, assertions, changed types or names — and read callers and tests to learn what relied on the old behavior.
+3. Consult durable history on the touched lines: `git log -L`, `git blame`, referenced issues, and comments.
+4. State only what this evidence supports. User constraints and rejected alternatives are not recoverable from code; ask the user or omit them, never invent them.
+
+Reconcile either account against the staged diff: a claim absent from the diff is misattributed; a staged change the account does not explain belongs in another commit.
+
+## Shape the commit
+
 - One commit is one independently understandable, reviewable, and revertible logical change; exclude “while here” cleanup.
 - Every commit leaves the tree buildable, runnable, and testable. Never commit WIP or depend on a later commit to repair it; restructure the split instead.
 - Subject: imperative; `subsystem: description`; no period; target 50 characters, never exceed 72; make `git log --oneline` informative.
