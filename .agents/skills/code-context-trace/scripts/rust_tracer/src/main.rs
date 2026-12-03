@@ -808,15 +808,22 @@ struct ItemEntry {
     has_body: bool,
 }
 
+#[derive(Debug, Clone)]
+struct UseEntry {
+    path: Vec<String>,
+    /// line of the `use` item that introduces the binding
+    line: usize,
+}
+
 #[derive(Debug, Default, Clone)]
 struct ModuleIndex {
     items: HashMap<String, ItemEntry>,
     /// `mod foo;` declarations referencing external files
     mod_decls: Vec<String>,
-    /// `use a::b::C [as D];` entries, by introduced binding name -> path segments
-    uses: HashMap<String, Vec<String>>,
+    /// `use a::b::C [as D];` entries, by introduced binding name
+    uses: HashMap<String, UseEntry>,
     /// pub use (re-exports), used when resolving from outside this module
-    pub_uses: HashMap<String, Vec<String>>,
+    pub_uses: HashMap<String, UseEntry>,
     /// glob uses `use a::*;`
     glob_uses: Vec<Vec<String>>,
     /// All impl blocks in this file (collected separately by Resolver)
@@ -937,7 +944,7 @@ fn index_items(items: &[Item], idx: &mut ModuleIndex) {
             Item::Use(u) => {
                 let is_pub = matches!(u.vis, syn::Visibility::Public(_));
                 let mut acc = Vec::new();
-                walk_use_tree(&u.tree, &mut acc, idx, is_pub);
+                walk_use_tree(&u.tree, &mut acc, idx, is_pub, u.span().start().line);
             }
             Item::Macro(_)
             | Item::ExternCrate(_)
@@ -979,29 +986,37 @@ fn collect_lifetimes(g: &syn::Generics, line: usize, idx: &mut ModuleIndex) {
     }
 }
 
-fn walk_use_tree(tree: &UseTree, prefix: &mut Vec<String>, idx: &mut ModuleIndex, is_pub: bool) {
+fn walk_use_tree(
+    tree: &UseTree,
+    prefix: &mut Vec<String>,
+    idx: &mut ModuleIndex,
+    is_pub: bool,
+    line: usize,
+) {
     match tree {
         UseTree::Path(p) => {
             prefix.push(p.ident.to_string());
-            walk_use_tree(&p.tree, prefix, idx, is_pub);
+            walk_use_tree(&p.tree, prefix, idx, is_pub, line);
             prefix.pop();
         }
         UseTree::Name(n) => {
             let name = n.ident.to_string();
             let mut path = prefix.clone();
             path.push(name.clone());
-            idx.uses.insert(name.clone(), path.clone());
+            let entry = UseEntry { path, line };
+            idx.uses.insert(name.clone(), entry.clone());
             if is_pub {
-                idx.pub_uses.insert(name, path);
+                idx.pub_uses.insert(name, entry);
             }
         }
         UseTree::Rename(r) => {
             let alias = r.rename.to_string();
             let mut path = prefix.clone();
             path.push(r.ident.to_string());
-            idx.uses.insert(alias.clone(), path.clone());
+            let entry = UseEntry { path, line };
+            idx.uses.insert(alias.clone(), entry.clone());
             if is_pub {
-                idx.pub_uses.insert(alias, path);
+                idx.pub_uses.insert(alias, entry);
             }
         }
         UseTree::Glob(_) => {
@@ -1009,7 +1024,7 @@ fn walk_use_tree(tree: &UseTree, prefix: &mut Vec<String>, idx: &mut ModuleIndex
         }
         UseTree::Group(g) => {
             for t in &g.items {
-                walk_use_tree(t, prefix, idx, is_pub);
+                walk_use_tree(t, prefix, idx, is_pub, line);
             }
         }
     }
@@ -1368,11 +1383,11 @@ impl Resolver {
                 steps.push(Step {
                     kind: "pub-use".into(),
                     file: self.display_path(&current_file),
-                    line: 0,
+                    line: u.line,
                     name: seg.clone(),
-                    detail: format!("pub use {}", u.join("::")),
+                    detail: format!("pub use {}", u.path.join("::")),
                 });
-                let mut combined = u;
+                let mut combined = u.path;
                 combined.extend(path[i + 1..].iter().cloned());
                 let cur = current_file.clone();
                 return self
@@ -1384,11 +1399,11 @@ impl Resolver {
                 steps.push(Step {
                     kind: "use".into(),
                     file: self.display_path(&current_file),
-                    line: 0,
+                    line: u.line,
                     name: seg.clone(),
-                    detail: format!("use {}", u.join("::")),
+                    detail: format!("use {}", u.path.join("::")),
                 });
-                let mut combined = u;
+                let mut combined = u.path;
                 combined.extend(path[i + 1..].iter().cloned());
                 let cur = current_file.clone();
                 return self
@@ -2000,11 +2015,11 @@ fn run(args: Args) -> Result<String, String> {
                 chain.push(Step {
                     kind: "use".into(),
                     file: resolver.display_path(&file_abs),
-                    line: 0,
+                    line: u.line,
                     name: name.clone(),
-                    detail: format!("use {}", u.join("::")),
+                    detail: format!("use {}", u.path.join("::")),
                 });
-                path_to_resolve = u;
+                path_to_resolve = u.path;
             } else if let Some(it) = file_idx.items.get(name).cloned() {
                 // defined in this file
                 chain.push(Step {
@@ -2116,7 +2131,7 @@ fn run(args: Args) -> Result<String, String> {
         if let Some(head) = path_to_resolve.first().cloned() {
             if let Some(u) = file_idx.uses.get(&head).cloned() {
                 let tail = path_to_resolve[1..].to_vec();
-                let mut full = u;
+                let mut full = u.path;
                 full.extend(tail);
                 path_to_resolve = full;
             }
@@ -2194,7 +2209,7 @@ fn run(args: Args) -> Result<String, String> {
                 let mut visited = BTreeSet::new();
                 let mut path = vec![tn.clone()];
                 if let Some(u) = file_idx.uses.get(tn).cloned() {
-                    path = u;
+                    path = u.path;
                 }
                 let rr = resolver.resolve_path(&file_abs, &path, &mut visited);
                 // Update type_name to the actual resolved type (e.g. alias `Service` -> `UserService`)
