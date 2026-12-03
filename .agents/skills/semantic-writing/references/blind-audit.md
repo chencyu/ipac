@@ -1,6 +1,6 @@
 # Blind Audit
 
-The writer still holds the conversation, the intent and the sources, so cannot read the text as its readers will. Each arrival in the contract's list is therefore read by a separate agent that holds only what that reader holds, and what it reports the text gave it is compared with what the text must give.
+The writer still holds the conversation, the intent and the sources, so cannot read the text as its readers will. Each arrival, as Arrivals in [the contract](SKILL.md#contract) lists them, is therefore read by a separate agent that holds only what that reader holds, and what it reports the text gave it is compared with what the text must give.
 
 An arrival is read when it has no report yet, or when a change since its last report touches a place that report's Path lists. For each such arrival:
 
