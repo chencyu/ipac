@@ -1,6 +1,6 @@
 # Reach of a Trace
 
-A chain stops at the first step the tracer cannot follow from the syntax tree, and that step shows why. Each output section appears only when the range holds something of its kind; a range beyond the file's last line prints the header alone.
+A chain stops at the first step the tracer cannot follow from the syntax tree, and that step shows why. Each output section appears only when the range holds something of its kind.
 
 ## Root
 

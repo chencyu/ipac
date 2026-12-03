@@ -51,6 +51,11 @@ def parse_range(s: str) -> tuple[int, int]:
     return l1, l2
 
 
+def count_lines(path: Path) -> int:
+    lines = path.read_text(encoding="utf-8", errors="replace").split("\n")
+    return len(lines) - (lines[-1] == "")
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(
         prog="trace.py",
@@ -75,6 +80,22 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError:
         print(f"error: invalid range: {args.range!r}", file=sys.stderr)
         return 2
+
+    line_count = count_lines(path)
+    if l1 > line_count:
+        print(
+            f"error: range L{l1}-L{l2} starts past the end of {path} "
+            f"({line_count} lines)",
+            file=sys.stderr,
+        )
+        return 2
+    if l2 > line_count:
+        print(
+            f"note: range L{l1}-L{l2} clamped to L{l1}-L{line_count}: "
+            f"{path} has {line_count} lines",
+            file=sys.stderr,
+        )
+        l2 = line_count
 
     if lang == "python":
         import python_tracer
