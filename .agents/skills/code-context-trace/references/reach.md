@@ -33,5 +33,3 @@ Chains follow `mod foo;` to `foo.rs` or `foo/mod.rs`; the lib and bin targets of
 | --- | --- | --- |
 | `unresolved`, `external-or-unresolved` | the item lies beyond the workspace, as `std` and external crates do, which are marked and not traversed; or a macro generates it, and macros are not expanded; or it sits in an inline `mod x { … }`, indexed but not walked deeply; or in a workspace member matched by a glob other than `dir/*`, the one form expanded, to direct subfolders only | read the crate, macro or module directly |
 | `unresolved-method` | the receiver's type cannot be read from its binding | find the type at the receiver's binding line, and read its impl |
-
-A macro invoked as a statement of its own, as `panic!("…");` or `println!("…");`, is absent from the invariant sections; one inside an expression is reported.

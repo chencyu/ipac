@@ -471,6 +471,27 @@ impl LocalScopeVisitor {
     fn in_range(&self, line: usize) -> bool {
         line >= self.range.0 && line <= self.range.1
     }
+
+    /// Record a macro invocation at `line` as a panic surface or I/O side effect.
+    fn record_macro(&mut self, mac: &syn::Macro, line: usize) {
+        if !self.in_range(line) {
+            return;
+        }
+        let Some(seg) = mac.path.segments.last() else {
+            return;
+        };
+        let name = seg.ident.to_string();
+        if PANIC_MACROS.contains(&name.as_str()) {
+            self.invariants
+                .panic_surfaces
+                .push((line, format!("{}!(...)", name)));
+        }
+        if IO_MACROS.contains(&name.as_str()) {
+            self.invariants
+                .side_effects
+                .push((line, format!("{}!(...) — I/O macro", name)));
+        }
+    }
 }
 
 fn pretty_type(ty: &syn::Type) -> String {
@@ -669,23 +690,13 @@ impl<'ast> Visit<'ast> for LocalScopeVisitor {
     }
 
     fn visit_expr_macro(&mut self, node: &'ast syn::ExprMacro) {
-        let line = node.span().start().line;
-        if self.in_range(line) {
-            if let Some(seg) = node.mac.path.segments.last() {
-                let name = seg.ident.to_string();
-                if PANIC_MACROS.contains(&name.as_str()) {
-                    self.invariants
-                        .panic_surfaces
-                        .push((line, format!("{}!(...)", name)));
-                }
-                if IO_MACROS.contains(&name.as_str()) {
-                    self.invariants
-                        .side_effects
-                        .push((line, format!("{}!(...) — I/O macro", name)));
-                }
-            }
-        }
+        self.record_macro(&node.mac, node.span().start().line);
         syn::visit::visit_expr_macro(self, node);
+    }
+
+    fn visit_stmt_macro(&mut self, node: &'ast syn::StmtMacro) {
+        self.record_macro(&node.mac, node.span().start().line);
+        syn::visit::visit_stmt_macro(self, node);
     }
 
     fn visit_expr_assign(&mut self, node: &'ast syn::ExprAssign) {
