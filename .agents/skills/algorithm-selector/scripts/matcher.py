@@ -63,15 +63,15 @@ def tag_vocabulary() -> dict[str, tuple[Tag, ...]]:
 def resolve_tags(names: list[str]) -> set[Tag]:
     """Convert raw strings to ``Tag`` values.
 
-    Accepts both enum names (``GRAPH``) and values (``graph``).
-    Raises ``ValueError`` on unknown tags.
+    Accepts both enum names (``GRAPH``) and values (``graph``), with or
+    without a leading ``#``. Raises ``ValueError`` on unknown tags.
     """
     by_value = {t.value: t for t in Tag}
     by_name = {t.name: t for t in Tag}
     resolved: set[Tag] = set()
     for raw in names:
-        key = raw.strip().lower().replace("_", "-")
-        tag = by_value.get(key) or by_name.get(raw.strip().upper().replace("-", "_"))
+        text = raw.strip().lstrip("#")
+        tag = by_value.get(text.lower().replace("_", "-")) or by_name.get(text.upper().replace("-", "_"))
         if tag is None:
             raise ValueError(
                 f"Unknown tag: {raw!r}. Use --tags to see all available tags."
@@ -86,17 +86,33 @@ def _print_tags() -> None:
     for category, tags in TAG_CATEGORIES.items():
         print(f"\n{'─' * 4} {category} {'─' * 40}")
         for t in tags:
-            print(f"  #{t.value}")
+            print(f"  {t.value}")
 
 
-def _print_results(results: list[MatchResult]) -> None:
+def _tag_list(tags: frozenset[Tag] | set[Tag]) -> str:
+    return ", ".join(sorted(t.value for t in tags))
+
+
+def _print_results(results: list[MatchResult], min_overlap: int) -> None:
     if not results:
-        print("No matching algorithms.")
+        print(f"No algorithm shares {min_overlap} or more of the selected tags.")
+        if min_overlap > 1:
+            print(f"-m {min_overlap - 1} widens the match.")
         return
     max_name = max(len(r.algorithm.name) for r in results)
     for r in results:
-        tags_str = ", ".join(f"#{t.value}" for t in sorted(r.matched_tags, key=lambda x: x.value))
-        print(f"  [{r.score}] {r.algorithm.name:<{max_name}}  {tags_str}")
+        line = f"  [{r.score}] {r.algorithm.name:<{max_name}}  {_tag_list(r.matched_tags)}"
+        unmatched = r.algorithm.tags - r.matched_tags
+        if unmatched:
+            line += f"  (also: {_tag_list(unmatched)})"
+        print(line)
+
+
+def _positive_int(text: str) -> int:
+    value = int(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"must be 1 or more, got {value}")
+    return value
 
 
 def main() -> None:
@@ -111,7 +127,7 @@ def main() -> None:
     )
     parser.add_argument(
         "--min-overlap", "-m",
-        type=int,
+        type=_positive_int,
         default=2,
         help="Minimum number of matching tags (default: 2).",
     )
@@ -137,11 +153,20 @@ def main() -> None:
         print(exc, file=sys.stderr)
         sys.exit(1)
 
-    print(f"\nSelected: {', '.join(f'#{t.value}' for t in sorted(selected, key=lambda x: x.value))}")
+    if len(selected) < args.min_overlap:
+        print(
+            f"{len(selected)} tag(s) selected, fewer than the minimum overlap "
+            f"{args.min_overlap}: no algorithm can match. "
+            f"Select more tags, or lower it with -m {len(selected)}.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+    print(f"\nSelected: {_tag_list(selected)}")
     print(f"Min overlap: {args.min_overlap}\n")
 
     results = match(selected, min_overlap=args.min_overlap)
-    _print_results(results)
+    _print_results(results, args.min_overlap)
     print(f"\n{len(results)} candidate(s) found.")
 
 

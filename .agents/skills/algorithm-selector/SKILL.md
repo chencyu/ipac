@@ -19,7 +19,7 @@ A constraint without a ground is an assumption, written as one with the observat
 
 ## 2. Select tags
 
-`python scripts/matcher.py --tags`, run like every command here from this skill's base directory, lists the vocabulary by category. Take every tag that describes the problem as step 1 wrote it, drawing the categories in this order:
+`python <base>/scripts/matcher.py --tags`, with `<base>` this skill's base directory, lists the vocabulary by category. Take every tag that describes the problem as step 1 wrote it, drawing the categories in this order:
 
 | Category | Drawn from |
 | --- | --- |
@@ -30,11 +30,9 @@ A constraint without a ground is an assumption, written as one with the observat
 
 Each selected tag traces to a line of step 1. Every shared tag adds one to an entry's score, so a paradigm tag lifts its own family; described by its input, output and properties alone, the problem draws every family whose entries fit it, and the paradigms come back as results.
 
-Tags are typed bare, `shortest-path`, without the `#` the listing prints; the enum name `SHORTEST_PATH` also resolves.
-
 ## 3. Match
 
-`python scripts/matcher.py <tag> <tag> ...` lists every entry sharing at least two of the selected tags. That default keeps recall high; when the list is longer than can be examined entry by entry, `-m <n>` raises the minimum and narrows it, and when step 4 keeps nothing from it, `-m 1` widens it to every entry sharing any one tag.
+`python <base>/scripts/matcher.py <tag> <tag> ...` lists every entry sharing at least two of the selected tags. That default keeps recall high; when the list is longer than can be examined entry by entry, `-m <n>` raises the minimum and narrows it, and when step 4 keeps nothing from it, `-m 1` widens it to every entry sharing any one tag.
 
 The list is ordered by the count of shared tags, ties by name, and every tag counts the same. Some entries carry a tag for their method rather than their problem: `linear` marks linear time on `KMP` and a linear model on `Linear Regression (OLS)`. The order is therefore a set of leads, and step 4 decides the fit.
 
