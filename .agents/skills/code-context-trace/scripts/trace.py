@@ -1,127 +1,189 @@
-#!/usr/bin/env python
-"""trace.py — dispatch entry for code-context-trace.
+"""Trace where the names and calls in a range of Python or Rust code lead.
 
-Routes a (file, line-range) query to the per-language tracer.
-Language detection: extension → shebang → --lang override.
+Usage: python trace.py <file> <range> [--lang python|rust] [--json] [--project-root DIR]
+
+Exit status: 0 report printed; 1 the file does not parse (the report says
+where); 2 bad input, explained on one line; 3 the environment failed (Rust
+toolchain missing, build or backend failure).
 """
 from __future__ import annotations
 
 import argparse
+import io
+import os
+import re
+import shutil
+import subprocess
 import sys
 from pathlib import Path
+from typing import List, NoReturn, Optional, Sequence, Tuple
 
-# Resolve sibling tracer modules regardless of CWD.
-_HERE = Path(__file__).resolve().parent
-if str(_HERE) not in sys.path:
-    sys.path.insert(0, str(_HERE))
+SCRIPTS = Path(__file__).resolve().parent
+sys.path.insert(0, str(SCRIPTS))
+
+from ctt.lines import split_lines  # noqa: E402
+from ctt.model import Analysis, ContractError, Report, analysis_from_json, to_json  # noqa: E402
+from ctt.render import render  # noqa: E402
+
+RANGE = re.compile(r"^[Ll]?(\d+)(?:[-:][Ll]?(\d+))?$")
+RANGE_FORMS = "L10, 10, 10-25, L10-L25 or 10:25 (1-based line numbers)"
+EXTENSIONS = {".py": "python", ".pyi": "python", ".pyw": "python", ".rs": "rust"}
+PYTHON_MARKERS = ("pyproject.toml", "setup.py", "setup.cfg", "Pipfile", "requirements.txt", ".git", ".hg")
+USAGE = "trace.py <file> <range> [--lang python|rust] [--json] [--project-root DIR]"
+CRATE = SCRIPTS / "rust_tracer"
+BINARY = CRATE / "target" / "release" / ("rust_tracer.exe" if os.name == "nt" else "rust_tracer")
 
 
-LANG_BY_EXT = {
-    ".py": "python",
-    ".pyi": "python",
-    ".pyw": "python",
-    ".rs": "rust",
-}
+class Failure(Exception):
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(message)
+        self.status = status
 
 
-def detect_language(path: Path) -> str:
-    ext = path.suffix.lower()
-    if ext in LANG_BY_EXT:
-        return LANG_BY_EXT[ext]
-    try:
-        first = path.read_text(encoding="utf-8", errors="replace").splitlines()[:1]
-    except OSError:
-        return ""
-    if first and first[0].startswith("#!") and "python" in first[0]:
+class Parser(argparse.ArgumentParser):
+    def error(self, message: str) -> NoReturn:
+        raise Failure(2, f"{message}; usage: {USAGE}")
+
+
+def parse_args(argv: Sequence[str]) -> argparse.Namespace:
+    p = Parser(prog="trace.py", description="Trace origins, callees and implicit context of a line range.")
+    p.add_argument("file", help="a Python (.py .pyi .pyw) or Rust (.rs) file")
+    p.add_argument("range", help=f"lines to trace: {RANGE_FORMS}")
+    p.add_argument("--lang", choices=("python", "rust"), help="language, overriding detection")
+    p.add_argument("--json", action="store_true", help="print the report as JSON")
+    p.add_argument("--project-root", metavar="DIR", help="resolve within DIR instead of the detected root")
+    return p.parse_args(argv)
+
+
+def parse_range(text: str) -> Tuple[int, int, List[str]]:
+    m = RANGE.match(text.strip())
+    if not m:
+        raise Failure(2, f"malformed range {text!r}; accepted: {RANGE_FORMS}")
+    start = int(m.group(1))
+    end = int(m.group(2) or start)
+    if start < 1 or end < 1:
+        raise Failure(2, f"line 0 in range {text!r}; line numbers start at 1; accepted: {RANGE_FORMS}")
+    notes: List[str] = []
+    if end < start:
+        notes.append(f"range {text} is reversed; traced as L{end}-L{start}")
+        start, end = end, start
+    return start, end, notes
+
+
+def detect_language(path: Path, override: Optional[str]) -> str:
+    if override:
+        return override
+    if path.suffix.lower() in EXTENSIONS:
+        return EXTENSIONS[path.suffix.lower()]
+    with path.open("rb") as f:
+        first = f.readline(200)
+    if first.startswith(b"#!") and b"python" in first:
         return "python"
-    return ""
+    raise Failure(2, f"cannot tell the language of {path.name}; accepted: .py .pyi .pyw .rs, a python shebang, "
+                  "or --lang python|rust")
 
 
-def parse_range(s: str) -> tuple[int, int]:
-    raw = s.replace("L", "").replace("l", "").strip()
-    if "-" in raw:
-        a, b = raw.split("-", 1)
-    elif ":" in raw:
-        a, b = raw.split(":", 1)
-    else:
-        a = b = raw
-    l1, l2 = int(a), int(b)
-    if l1 > l2:
-        l1, l2 = l2, l1
-    return l1, l2
+def detect_root(path: Path, language: str, override: Optional[str]) -> Path:
+    if override:
+        root = Path(os.path.abspath(override))
+        if not root.is_dir():
+            raise Failure(2, f"--project-root {override} is not a directory; accepted: a directory holding the file")
+        if root not in path.parents:
+            raise Failure(2, f"--project-root {root} does not contain {path}; accepted: a directory holding the file")
+        return root
+    if language == "rust":
+        found = [d for d in path.parents if (d / "Cargo.toml").is_file()]
+        return found[-1] if found else path.parent
+    return next((d for d in path.parents if any((d / m).exists() for m in PYTHON_MARKERS)), path.parent)
 
 
-def count_lines(path: Path) -> int:
-    lines = path.read_text(encoding="utf-8", errors="replace").split("\n")
-    return len(lines) - (lines[-1] == "")
+def clamp(start: int, end: int, count: int, path: Path) -> Tuple[int, List[str]]:
+    if start > count:
+        raise Failure(2, f"range starts at L{start} but {path.name} has {count} lines; accepted: lines 1-{count}")
+    if end > count:
+        return count, [f"range end L{end} is past the end of the file; clamped to L{count}"]
+    return end, []
 
 
-def main(argv: list[str] | None = None) -> int:
-    p = argparse.ArgumentParser(
-        prog="trace.py",
-        description="Trace dependency chain and implicit invariants for a code range.",
-    )
-    p.add_argument("file", help="Source file to analyze.")
-    p.add_argument("range", help="Line range, e.g. L10-L25, 10-25, 10:25, or L10.")
-    p.add_argument("--lang", help="Force language (default: auto-detect).")
-    p.add_argument("--json", action="store_true", help="Emit JSON instead of Markdown.")
-    p.add_argument("--project-root", dest="project_root",
-                   help="Override auto-detected project root for cross-file resolution.")
-    args = p.parse_args(argv)
+def analyse(language: str, path: Path, root: Path, start: int, end: int) -> Analysis:
+    if language == "python":
+        from ctt.pyback.analyze import analyse_range
 
+        return analyse_range(path, root, start, end)
+    return run_rust(path, root, start, end)
+
+
+# --- Rust backend --------------------------------------------------------
+
+
+def stale() -> bool:
+    if not BINARY.is_file():
+        return True
+    built = BINARY.stat().st_mtime
+    sources = [CRATE / "Cargo.toml", CRATE / "Cargo.lock", *(CRATE / "src").rglob("*")]
+    return any(p.is_file() and p.stat().st_mtime > built for p in sources)
+
+
+def build_rust() -> None:
+    if not (CRATE / "Cargo.toml").is_file():
+        raise Failure(3, f"the Rust tracer crate is missing: no Cargo.toml in {CRATE}")
+    cargo = shutil.which("cargo")
+    if cargo is None:
+        if BINARY.is_file():
+            print(f"trace.py: cargo not found; using the existing, older build at {BINARY}", file=sys.stderr)
+            return
+        raise Failure(3, "the Rust tracer needs building and cargo is not on PATH; install Rust 1.70 or newer "
+                      "from https://rustup.rs, then run again")
+    print(f"trace.py: building the Rust tracer (one-time: cargo build --release in {CRATE})...", file=sys.stderr)
+    sys.stderr.flush()
+    done = subprocess.run([cargo, "build", "--release"], cwd=str(CRATE), stdout=sys.stderr, stderr=sys.stderr)
+    if done.returncode != 0:
+        raise Failure(3, f"cargo build failed (exit {done.returncode}); its output is above")
+
+
+def run_rust(path: Path, root: Path, start: int, end: int) -> Analysis:
+    """The Rust backend's analysis, under the contract stated in ``ctt/model.py``."""
+    if stale():
+        build_rust()
+    done = subprocess.run([str(BINARY), str(path), str(start), str(end), str(root)],
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    stderr = done.stderr.decode("utf-8", "replace").strip()
+    if done.returncode != 0:
+        raise Failure(3, f"the Rust tracer failed (exit {done.returncode}): {stderr or 'no message'}")
+    try:
+        return analysis_from_json(done.stdout.decode("utf-8", "replace"))
+    except ContractError as exc:
+        raise Failure(3, f"the Rust tracer's output breaks the contract in ctt/model.py at {exc}") from exc
+
+
+# --- entry ---------------------------------------------------------------
+
+
+def run(argv: Sequence[str]) -> int:
+    args = parse_args(argv)
     path = Path(args.file)
     if not path.is_file():
-        print(f"error: file not found: {path}", file=sys.stderr)
-        return 2
+        raise Failure(2, f"no such file: {args.file}; accepted: a path to a .py, .pyi, .pyw or .rs file")
+    path = Path(os.path.abspath(path))
+    start, end, notes = parse_range(args.range)
+    language = detect_language(path, args.lang)
+    root = detect_root(path, language, args.project_root)
+    count = len(split_lines(path.read_bytes().decode("utf-8", "replace"), language))
+    end, clamped = clamp(start, end, count, path)
+    analysis = analyse(language, path, root, start, end)
+    report = Report(language, path.relative_to(root).as_posix(), str(root), start, end, analysis, tuple(notes + clamped))
+    print(to_json(report) if args.json else render(report), end="" if not args.json else "\n")
+    return 1 if analysis.parse_error is not None else 0
 
-    lang = (args.lang or detect_language(path)).lower()
+
+def main() -> int:
+    sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
+    sys.setrecursionlimit(max(sys.getrecursionlimit(), 10000))
     try:
-        l1, l2 = parse_range(args.range)
-    except ValueError:
-        print(f"error: invalid range: {args.range!r}", file=sys.stderr)
-        return 2
-
-    line_count = count_lines(path)
-    if l1 > line_count:
-        print(
-            f"error: range L{l1}-L{l2} starts past the end of {path} "
-            f"({line_count} lines)",
-            file=sys.stderr,
-        )
-        return 2
-    if l2 > line_count:
-        print(
-            f"note: range L{l1}-L{l2} clamped to L{l1}-L{line_count}: "
-            f"{path} has {line_count} lines",
-            file=sys.stderr,
-        )
-        l2 = line_count
-
-    if lang == "python":
-        import python_tracer
-        proot = Path(args.project_root).resolve() if args.project_root else None
-        out = python_tracer.trace_file(
-            path, l1, l2, as_json=args.json, project_root=proot
-        )
-    elif lang == "rust":
-        import rust_tracer
-        out = rust_tracer.trace_file(
-            str(path), (l1, l2),
-            as_json=args.json,
-            project_root=args.project_root,
-        )
-    else:
-        print(
-            f"error: unsupported language for {path.name} "
-            f"(detected: {lang or 'unknown'})",
-            file=sys.stderr,
-        )
-        return 2
-
-    sys.stdout.write(out)
-    if not out.endswith("\n"):
-        sys.stdout.write("\n")
-    return 0
+        return run(sys.argv[1:])
+    except Failure as exc:
+        print(f"trace.py: {exc}", file=sys.stderr)
+        return exc.status
 
 
 if __name__ == "__main__":
