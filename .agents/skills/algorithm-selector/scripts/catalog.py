@@ -1,366 +1,1143 @@
-"""Algorithm catalog — strongly-typed entries with hashtag annotation.
+"""Algorithm catalogue: the tag vocabulary, the paradigms, and the entries.
 
-Each algorithm is tagged with a subset of the Tag vocabulary.
-The matcher uses these tags to surface candidates via set intersection.
+Every tag describes the problem, never the method, so a tag means the same
+thing on every entry that carries it: on an entry it reads "this entry is
+built for problems with this property". What belongs to the method (its
+paradigm, preconditions, complexity) lives in the entry's own fields.
+
+`load()` checks the whole catalogue and runs at import, so a typo in a tag or
+a paradigm stops the matcher before it can print a result.
 """
 
 from __future__ import annotations
 
+import difflib
+import enum
 from dataclasses import dataclass
-from enum import Enum
+from typing import Dict, FrozenSet, List, Mapping, NamedTuple, Sequence, Set, Tuple
 
 
-# Tag vocabulary
+class Category(enum.Enum):
+    """The step-1 list of skill `algorithm-selector` a tag is drawn from."""
 
-class Tag(str, Enum):
-    """Hashtag vocabulary for algorithm pattern matching.
+    INPUT = ("Input shape", "the structures the computation reads")
+    OUTPUT = ("Required output", "what the computation returns")
+    CONSTRAINT = ("Constraints", "properties, limits and tolerances the problem states or measures")
 
-    Organised by category — each tag is also a plain ``str``
-    so ``Tag.GRAPH == "graph"`` is ``True``.
-    """
-
-    # Input Structure
-    ARRAY = "array"
-    SEQUENCE = "sequence"
-    STRING = "string"
-    GRAPH = "graph"
-    TREE = "tree"
-    MATRIX = "matrix"
-    SET = "set"
-    STREAM = "stream"
-    TEXT = "text"
-    IMAGE = "image"
-    TABLE = "table"
-    TIME_SERIES = "time-series"
-    GRID = "grid"
-    INTERVAL = "interval"
-    POINT_CLOUD = "point-cloud"
-    NUMERIC = "numeric"
-    KEY_VALUE = "key-value"
-
-    # Output Goal
-    SORTING = "sorting"
-    SEARCH = "search"
-    SHORTEST_PATH = "shortest-path"
-    SPANNING_TREE = "spanning-tree"
-    MAX_FLOW = "max-flow"
-    TRAVERSAL = "traversal"
-    CONNECTIVITY = "connectivity"
-    MATCHING = "matching"
-    PATTERN_MATCHING = "pattern-matching"
-    OPTIMIZATION = "optimization"
-    CLUSTERING = "clustering"
-    CLASSIFICATION = "classification"
-    REGRESSION = "regression"
-    RANKING = "ranking"
-    ANOMALY_DETECTION = "anomaly-detection"
-    GENERATION = "generation"
-    EMBEDDING = "embedding"
-    RECOMMENDATION = "recommendation"
-    PREDICTION = "prediction"
-    SAMPLING = "sampling"
-    PARTITION = "partition"
-    FEATURE_SELECTION = "feature-selection"
-    DIMENSIONALITY_REDUCTION = "dimensionality-reduction"
-    RANGE_QUERY = "range-query"
-    DECOMPOSITION = "decomposition"
-    DENSITY_ESTIMATION = "density-estimation"
-    SIMILARITY = "similarity"
-    TRANSFORM = "transform"
-    ENCODING = "encoding"
-    FREQUENCY = "frequency"
-    AGGREGATION = "aggregation"
-    SCHEDULING = "scheduling"
-
-    # Problem Property
-    OVERLAPPING_SUBPROBLEMS = "overlapping-subproblems"
-    OPTIMAL_SUBSTRUCTURE = "optimal-substructure"
-    HIGH_DIMENSIONALITY = "high-dimensionality"
-    SPARSE = "sparse"
-    ONLINE = "online"
-    WEIGHTED = "weighted"
-    DIRECTED = "directed"
-    PROBABILISTIC = "probabilistic"
-    LINEAR = "linear"
-    NONLINEAR = "nonlinear"
-    DISCRETE = "discrete"
-    CONTINUOUS = "continuous"
-    NP_HARD = "np-hard"
-    TEMPORAL = "temporal"
-    SPATIAL = "spatial"
-    LABELED = "labeled"
-    UNLABELED = "unlabeled"
-    MONOTONIC = "monotonic"
-
-    # Paradigm
-    DIVIDE_AND_CONQUER = "divide-and-conquer"
-    DYNAMIC_PROGRAMMING = "dynamic-programming"
-    GREEDY = "greedy"
-    HEURISTIC = "heuristic"
-    RANDOMIZED = "randomized"
-    APPROXIMATION = "approximation"
-    ITERATIVE = "iterative"
-    ENSEMBLE = "ensemble"
-    KERNEL = "kernel"
-    GRADIENT_BASED = "gradient-based"
-    BAYESIAN = "bayesian"
-    NEURAL_NETWORK = "neural-network"
-    SPECTRAL = "spectral"
-    INFORMATION_THEORETIC = "information-theoretic"
-    HASHING = "hashing"
-    BACKTRACKING = "backtracking"
-
-    # Scale
-    LARGE_SCALE = "large-scale"
-    REAL_TIME = "real-time"
+    def __init__(self, title: str, scope: str) -> None:
+        self.title = title
+        self.scope = scope
 
 
-# Category mapping — used by the matcher to present tags in groups.
-TAG_CATEGORIES: dict[str, tuple[Tag, ...]] = {
-    "Input Structure": (
-        Tag.ARRAY, Tag.SEQUENCE, Tag.STRING, Tag.GRAPH, Tag.TREE,
-        Tag.MATRIX, Tag.SET, Tag.STREAM, Tag.TEXT, Tag.IMAGE,
-        Tag.TABLE, Tag.TIME_SERIES, Tag.GRID, Tag.INTERVAL,
-        Tag.POINT_CLOUD, Tag.NUMERIC, Tag.KEY_VALUE,
+@dataclass(frozen=True)
+class Tag:
+    name: str
+    category: Category
+    meaning: str
+
+
+@dataclass(frozen=True)
+class Entry:
+    name: str
+    paradigm: str
+    tags: FrozenSet[Tag]
+    use: str
+    needs: Tuple[str, ...]
+    time: str
+    space: str
+
+
+@dataclass(frozen=True)
+class Catalogue:
+    vocabulary: Mapping[str, Tag]
+    paradigms: Tuple[str, ...]
+    entries: Tuple[Entry, ...]
+
+    def closest_tags(self, word: str, limit: int = 3) -> List[str]:
+        names = list(self.vocabulary)
+        close = difflib.get_close_matches(word, names, n=limit, cutoff=0.6)
+        containing = [n for n in names if word and (word in n or n in word) and n not in close]
+        return (close + containing)[:limit]
+
+
+class CatalogueError(Exception):
+    """The catalogue data breaks a rule `load()` checks; the message lists every break."""
+
+
+class _RawEntry(NamedTuple):
+    name: str
+    paradigm: str
+    tags: str
+    use: str
+    needs: Tuple[str, ...]
+    time: str
+    space: str
+
+
+def _e(name: str, paradigm: str, tags: str, use: str, needs: Sequence[str], time: str, space: str) -> _RawEntry:
+    return _RawEntry(name, paradigm, tags, use, tuple(needs), time, space)
+
+
+# ---------------------------------------------------------------- vocabulary
+
+_VOCABULARY: Dict[Category, Tuple[Tuple[str, str], ...]] = {
+    Category.INPUT: (
+        ("sequence", "an ordered list or array of items, read by position"),
+        ("string", "a text compared character by character (not by natural-language meaning)"),
+        ("collection", "an unordered set or multiset of keys or items"),
+        ("graph", "vertices joined by edges, given explicitly"),
+        ("state-space", "states generated by moves from a start, too many to list in advance"),
+        ("tree", "a rooted hierarchy in which each node has one parent"),
+        ("intervals", "items that each span a start and an end on a line"),
+        ("points", "points with coordinates in a geometric space"),
+        ("tabular-data", "samples, each a vector of numeric or categorical features"),
+        ("images", "pixel grids: images, video frames, spectrograms"),
+        ("documents", "natural-language texts: a corpus, queries"),
+        ("time-series", "numeric observations ordered in time"),
+        ("user-item-interactions", "ratings, clicks or purchases linking users to items"),
+        ("matrix", "a numeric matrix treated as one object"),
+        ("transactions", "baskets: sets of items that occur together"),
+        ("objective-function", "a function of parameters to minimise or maximise"),
+        ("environment", "an agent acts in states and receives rewards"),
+        ("probabilistic-model", "a joint distribution over variables, given as a model or density"),
     ),
-    "Output Goal": (
-        Tag.SORTING, Tag.SEARCH, Tag.SHORTEST_PATH, Tag.SPANNING_TREE,
-        Tag.MAX_FLOW, Tag.TRAVERSAL, Tag.CONNECTIVITY, Tag.MATCHING,
-        Tag.PATTERN_MATCHING, Tag.OPTIMIZATION, Tag.CLUSTERING,
-        Tag.CLASSIFICATION, Tag.REGRESSION, Tag.RANKING,
-        Tag.ANOMALY_DETECTION, Tag.GENERATION, Tag.EMBEDDING,
-        Tag.RECOMMENDATION, Tag.PREDICTION, Tag.SAMPLING,
-        Tag.PARTITION, Tag.FEATURE_SELECTION,
-        Tag.DIMENSIONALITY_REDUCTION, Tag.RANGE_QUERY,
-        Tag.DECOMPOSITION, Tag.DENSITY_ESTIMATION, Tag.SIMILARITY,
-        Tag.TRANSFORM, Tag.ENCODING, Tag.FREQUENCY, Tag.AGGREGATION,
-        Tag.SCHEDULING,
+    Category.OUTPUT: (
+        ("sorted-order", "the items arranged by key"),
+        ("position", "the index of a target in a sequence, or where a monotone condition flips"),
+        ("kth-element", "the k-th smallest item, a median, or the k smallest or largest"),
+        ("priority-order", "the min or max item, taken repeatedly while items keep arriving"),
+        ("key-lookup", "the value stored under a key"),
+        ("membership", "whether a key is in a set"),
+        ("ordered-query", "min, max, predecessor, successor, or the keys within a range"),
+        ("prefix-query", "the stored strings that start with a given prefix"),
+        ("range-aggregate", "a sum, min, max or similar over an index range"),
+        ("count-distinct", "the number of distinct keys"),
+        ("frequency-estimate", "how often each key occurs; the most frequent keys"),
+        ("key-assignment", "which node or bucket each key belongs to"),
+        ("random-sample", "items drawn at random: a subset, a sample, a permutation"),
+        ("cache-contents", "which items a bounded cache keeps and which it evicts"),
+        ("reachability", "the vertices or states reachable from a start, in a visit order"),
+        ("shortest-path", "a minimum-cost (or fewest-edge) path, or its cost"),
+        ("all-pairs-distances", "shortest-path costs between every pair of vertices"),
+        ("connected-components", "groups of mutually reachable vertices, or of items joined into one set"),
+        ("topological-order", "an order in which every item follows its prerequisites"),
+        ("spanning-tree", "a minimum-weight set of edges connecting all vertices"),
+        ("max-flow", "the largest flow from source to sink, or a minimum cut"),
+        ("matching", "a pairing of items from two sides, or an assignment of minimum cost"),
+        ("tour", "a cycle visiting every vertex once"),
+        ("ancestor-query", "lowest common ancestors or k-th ancestors in a tree"),
+        ("pattern-occurrences", "the positions where one or more patterns occur in a text"),
+        ("repeated-substrings", "substrings occurring more than once, or common to several texts"),
+        ("sequence-comparison", "a distance, alignment or common subsequence of two sequences"),
+        ("optimal-subsequence", "a best subsequence of one sequence, such as the longest increasing"),
+        ("optimal-selection", "a subset or multiset of items that optimises an objective under a limit"),
+        ("optimal-split", "the best way to split or bracket a sequence into parts"),
+        ("contiguous-range", "a subarray or substring meeting a condition or optimising a measure"),
+        ("element-pair", "two elements in a given relation, such as summing to a target"),
+        ("nearest-larger-smaller", "for each position, the nearest larger or smaller element"),
+        ("window-aggregate", "an aggregate (max, min, sum, count) of every sliding window"),
+        ("convolution", "the convolution of sequences, or a polynomial or big-integer product"),
+        ("frequency-spectrum", "the frequency content of a signal"),
+        ("convex-hull", "the smallest convex polygon containing the points"),
+        ("intersections", "the overlaps or crossings among intervals or segments"),
+        ("nearest-neighbours", "the stored points or items closest to a query"),
+        ("closest-pair", "the two points nearest each other"),
+        ("spatial-partition", "space divided into regions, each nearest to one site"),
+        ("prefix-code", "a binary code per symbol that minimises the encoded length"),
+        ("action-choice", "the action to take in a state: one decision, or a policy for all states"),
+        ("class-label", "a category for each sample"),
+        ("numeric-prediction", "a number predicted for each sample"),
+        ("clusters", "groups of similar samples, found without labels"),
+        ("dimension-reduction", "fewer dimensions that keep the data's structure"),
+        ("embedding", "a vector for each discrete item (word, document, node), placed by similarity"),
+        ("generated-samples", "new synthetic samples resembling the data"),
+        ("feature-subset", "the features worth keeping for a prediction"),
+        ("dependence-score", "a measure or test of dependence between two variables"),
+        ("forecast", "future values of a time series"),
+        ("hidden-states", "the unobserved states behind a sequence of observations"),
+        ("posterior", "a probability distribution over unknowns, given the observations"),
+        ("model-parameters", "the fitted parameters of a statistical model, wanted for themselves"),
+        ("recommendations", "items ranked for a user"),
+        ("anomalies", "the samples that deviate from the bulk of the data"),
+        ("ranking", "items ordered by a score: relevance to a query, or importance"),
+        ("optimum", "the arguments that minimise or maximise an objective function"),
+        ("change-points", "the moments where a stream's distribution changes"),
+        ("frequent-itemsets", "item combinations that occur together often, and rules among them"),
     ),
-    "Problem Property": (
-        Tag.OVERLAPPING_SUBPROBLEMS, Tag.OPTIMAL_SUBSTRUCTURE,
-        Tag.HIGH_DIMENSIONALITY, Tag.SPARSE, Tag.ONLINE, Tag.WEIGHTED,
-        Tag.DIRECTED, Tag.PROBABILISTIC, Tag.LINEAR, Tag.NONLINEAR,
-        Tag.DISCRETE, Tag.CONTINUOUS, Tag.NP_HARD, Tag.TEMPORAL,
-        Tag.SPATIAL, Tag.LABELED, Tag.UNLABELED, Tag.MONOTONIC,
-    ),
-    "Paradigm": (
-        Tag.DIVIDE_AND_CONQUER, Tag.DYNAMIC_PROGRAMMING, Tag.GREEDY,
-        Tag.HEURISTIC, Tag.RANDOMIZED, Tag.APPROXIMATION,
-        Tag.ITERATIVE, Tag.ENSEMBLE, Tag.KERNEL, Tag.GRADIENT_BASED,
-        Tag.BAYESIAN, Tag.NEURAL_NETWORK, Tag.SPECTRAL,
-        Tag.INFORMATION_THEORETIC, Tag.HASHING, Tag.BACKTRACKING,
-    ),
-    "Scale": (
-        Tag.LARGE_SCALE, Tag.REAL_TIME,
+    Category.CONSTRAINT: (
+        ("sorted-input", "the input sequence is already sorted"),
+        ("nearly-sorted", "the input consists of long already-sorted runs"),
+        ("monotone", "a yes/no condition flips at most once along the order"),
+        ("bounded-integer-keys", "keys are integers in a small range, or have a fixed number of digits"),
+        ("uniform-values", "numeric values spread roughly evenly over a known range"),
+        ("nonnegative-data", "every value or matrix entry is >= 0"),
+        ("stable-order", "items with equal keys must keep their input order"),
+        ("worst-case-bound", "the time bound must hold on every input, not only on average"),
+        ("low-memory", "memory must stay far below the input size or the usual method's need"),
+        ("external-memory", "the data does not fit in main memory"),
+        ("streaming", "input arrives item by item and is seen once"),
+        ("dynamic-updates", "the data changes between queries: inserts, deletes, updates"),
+        ("many-queries", "the same data answers many queries, so preprocessing pays off"),
+        ("approximate-ok", "an approximate or probabilistic answer is accepted"),
+        ("tiny-n", "n is about 20 or less, so time exponential in n is affordable"),
+        ("small-n", "n is at most a few thousand, so quadratic or cubic time is affordable"),
+        ("large-n", "n is in the millions or more, so only near-linear time is affordable"),
+        ("edge-weights", "edges carry numeric weights or costs"),
+        ("negative-weights", "some edge weights may be negative"),
+        ("zero-one-weights", "every edge weight is 0 or 1"),
+        ("directed", "edges have a direction"),
+        ("undirected", "edges have no direction"),
+        ("dag", "the graph is directed and has no cycle"),
+        ("bipartite", "vertices split into two sides, with edges only between the sides"),
+        ("capacities", "edges carry capacities that limit flow"),
+        ("dense-graph", "the edge count is close to V^2"),
+        ("goal-known", "a single target vertex or state is known in advance"),
+        ("heuristic-available", "an estimate of the remaining cost to the goal is available"),
+        ("multiple-patterns", "several patterns are searched for at once"),
+        ("small-integer-values", "the amount to reach (capacity, target sum) is an integer small enough to tabulate"),
+        ("temporal-locality", "recently used items are likely to be used again soon"),
+        ("planar", "the geometry lies in the plane (2D)"),
+        ("low-dimensional", "points have few dimensions, about 20 or fewer"),
+        ("high-dimensional", "samples have hundreds of features or more, or more features than samples"),
+        ("labelled", "training samples come with target values"),
+        ("unlabelled", "samples come without target values"),
+        ("nonlinear", "the relationship to learn or model is nonlinear"),
+        ("interpretable", "the model's reasoning must be readable by people"),
+        ("correlated-features", "features are strongly correlated with each other"),
+        ("sparse-solution", "the answer should use only a few of the features"),
+        ("categorical-features", "features include categories without numeric order"),
+        ("arbitrary-shapes", "groups may be non-convex or elongated"),
+        ("unknown-cluster-count", "the number of groups is not known in advance"),
+        ("outliers-present", "some samples belong to no group and must not distort the result"),
+        ("varying-density", "groups differ in density"),
+        ("seasonality", "the series repeats patterns over fixed periods"),
+        ("concept-drift", "the data's distribution changes over time"),
+        ("noisy-observations", "the quantity of interest is seen only through noisy measurements"),
+        ("cold-start", "new users or items have no interaction history"),
+        ("sparse-data", "most entries of the data matrix are missing or zero"),
+        ("differentiable", "the gradient of the objective can be computed"),
+        ("black-box", "the objective can only be evaluated, without gradients or known structure"),
+        ("expensive-evaluation", "each evaluation of the objective is costly (minutes or more)"),
+        ("non-convex", "the objective has many local optima"),
+        ("linear-program", "the objective and every constraint are linear in the variables"),
+        ("discrete-actions", "the agent chooses among a finite set of actions"),
+        ("continuous-actions", "actions are real-valued vectors"),
+        ("simulator-available", "moves can be simulated from any state"),
+        ("adversarial", "an opponent chooses moves against the agent"),
+        ("latent-variables", "the data is generated through unobserved variables"),
+        ("uncertainty-needed", "the answer must carry its uncertainty"),
+        ("known-dependencies", "which variables directly influence which is known"),
+        ("long-range-context", "outputs depend on items far apart in the sequence"),
     ),
 }
 
+_PARADIGMS: Tuple[str, ...] = (
+    "divide-and-conquer",
+    "key-distribution",
+    "heap",
+    "hashing",
+    "greedy",
+    "dynamic-programming",
+    "graph-search",
+    "augmenting-paths",
+    "disjoint-set",
+    "ordered-index",
+    "precomputed-aggregates",
+    "string-index",
+    "pattern-preprocessing",
+    "plane-sweep",
+    "space-partitioning",
+    "linear-scan",
+    "random-sampling",
+    "cache-replacement",
+    "game-tree-search",
+    "linear-model",
+    "kernel-method",
+    "tree-based",
+    "similarity-based",
+    "density-based",
+    "expectation-maximisation",
+    "matrix-decomposition",
+    "manifold-learning",
+    "neural-network",
+    "dependence-measure",
+    "statistical-time-series",
+    "state-space-model",
+    "change-detection",
+    "term-weighting",
+    "link-analysis",
+    "gradient-based",
+    "metaheuristic",
+    "mathematical-programming",
+    "bayesian-inference",
+    "reinforcement-learning",
+    "frequent-pattern-mining",
+)
 
-# Algorithm entry
+# ------------------------------------------------------------------- entries
+#
+# Symbols: n items or samples, d features, V vertices, E edges, m pattern
+# length, k clusters/components/neighbours as the entry says.
 
-@dataclass(frozen=True, slots=True)
-class Algorithm:
-    """A single algorithm / technique with its hashtag set."""
+_ENTRIES: Tuple[_RawEntry, ...] = (
+    # Sorting and selection
+    _e("QuickSort", "divide-and-conquer", "sequence sorted-order",
+       "in-memory comparison sort, usually the fastest in practice",
+       ["items comparable under a total order",
+        "equal items may change relative order (not stable)",
+        "pivots randomised or median-of-three, else sorted input hits the O(n^2) case"],
+       "O(n log n) expected with random pivots; O(n^2) worst", "O(log n) stack expected"),
+    _e("MergeSort", "divide-and-conquer", "sequence sorted-order stable-order worst-case-bound external-memory",
+       "stable sort with a guaranteed bound; merges sorted runs, also runs read from disk",
+       ["items comparable under a total order"],
+       "O(n log n)", "O(n) auxiliary for arrays; O(log n) for linked lists"),
+    _e("HeapSort", "heap", "sequence sorted-order worst-case-bound low-memory",
+       "in-place sort with an O(n log n) worst case",
+       ["items comparable under a total order", "not stable", "random access to the array"],
+       "O(n log n)", "O(1) auxiliary"),
+    _e("RadixSort", "key-distribution", "sequence sorted-order bounded-integer-keys stable-order large-n",
+       "sorts integers or fixed-length strings digit by digit (LSD)",
+       ["keys are integers or fixed-length strings of w digits in base b"],
+       "O(w (n + b))", "O(n + b)"),
+    _e("CountingSort", "key-distribution", "sequence sorted-order bounded-integer-keys stable-order",
+       "sorts integer keys drawn from a small range",
+       ["keys are integers in a range of size k, with k not much larger than n"],
+       "O(n + k)", "O(n + k)"),
+    _e("BucketSort", "key-distribution", "sequence sorted-order uniform-values",
+       "sorts real numbers spread evenly over a known range",
+       ["values roughly uniform over a known range; skewed values overload a few buckets"],
+       "O(n + k + n^2 / k) expected for k buckets on uniform input, O(n) with k = Theta(n); O(n^2) worst with "
+       "insertion-sorted buckets",
+       "O(n + k)"),
+    _e("TimSort", "divide-and-conquer", "sequence sorted-order nearly-sorted stable-order worst-case-bound",
+       "stable sort that exploits existing runs; the built-in sort of Python and of Java for objects",
+       ["items comparable under a total order"],
+       "O(n) on sorted input; O(n log n) worst", "O(n) auxiliary"),
+    _e("Quickselect", "divide-and-conquer", "sequence kth-element",
+       "k-th smallest item or median without sorting everything",
+       ["items comparable under a total order", "the array may be reordered in place"],
+       "O(n) expected with random pivots; O(n^2) worst (O(n) worst with median-of-medians pivots)",
+       "O(1) auxiliary when written iteratively"),
+    _e("Binary Heap", "heap", "collection priority-order kth-element dynamic-updates streaming",
+       "priority queue; event simulation; the k largest of a stream with a size-k heap",
+       ["priorities comparable under a total order",
+        "no fast search for an arbitrary item (decrease-key needs a position index)"],
+       "O(log n) insert and extract; O(1) peek; O(n) to build; O(n log k) for top-k of n items",
+       "O(n), or O(k) for top-k"),
 
-    name: str
-    tags: frozenset[Tag]
+    # Search and lookup
+    _e("BinarySearch", "divide-and-conquer", "sequence position sorted-input monotone",
+       "find a value in a sorted array, or the first index where a monotone condition turns true",
+       ["sequence sorted, or the condition monotone over the index range", "random access"],
+       "O(log n)", "O(1)"),
+    _e("InterpolationSearch", "divide-and-conquer", "sequence position sorted-input uniform-values",
+       "search a sorted array of evenly spread numeric keys",
+       ["sorted numeric keys", "keys roughly uniform; skewed keys degrade it to a linear scan",
+        "random access"],
+       "O(log log n) expected on uniform keys; O(n) worst", "O(1)"),
+    _e("HashTableLookup", "hashing", "collection key-lookup membership dynamic-updates",
+       "insert, delete and look up by key in constant expected time",
+       ["keys hashable and comparable for equality",
+        "no ordered queries (min, range, predecessor)"],
+       "O(1) expected per operation; O(n) worst", "O(n)"),
+    _e("Binary Search Tree", "ordered-index", "collection key-lookup ordered-query dynamic-updates",
+       "ordered set or map with predecessor, successor and range queries",
+       ["keys comparable under a total order",
+        "insertion order not adversarial: sorted insertions make height n"],
+       "O(h) per operation, O(h + r) to report r keys in a range; h = O(log n) expected for random insertion "
+       "order, O(n) worst",
+       "O(n)"),
+    _e("AVL Tree", "ordered-index", "collection key-lookup ordered-query dynamic-updates worst-case-bound",
+       "balanced ordered map with a logarithmic worst case; suits lookup-heavy workloads",
+       ["keys comparable under a total order"],
+       "O(log n) per operation; O(log n + r) to report r keys in a range", "O(n)"),
+    _e("B-Tree", "ordered-index", "collection key-lookup ordered-query dynamic-updates external-memory",
+       "ordered index on disk or in pages: databases, file systems",
+       ["keys comparable under a total order", "node size B chosen to fill one block or page"],
+       "O(log_B n) block reads per operation, O(log_B n + r / B) to report r keys in a range; O(log n) "
+       "comparisons", "O(n)"),
+    _e("Skip List", "ordered-index", "collection key-lookup ordered-query dynamic-updates",
+       "ordered map with simple code; basis of lock-free concurrent ordered maps",
+       ["keys comparable under a total order", "a source of random levels"],
+       "O(log n) expected per operation, O(log n + r) expected to report r keys in a range; O(n) worst",
+       "O(n) expected"),
+    _e("Trie", "string-index", "string collection key-lookup prefix-query",
+       "string keys with prefix queries: autocomplete, dictionaries, IP routing",
+       ["keys are strings over an alphabet"],
+       "O(L) to reach the node of a key or prefix of length L; listing the keys under a prefix adds the "
+       "size of that output",
+       "O(total key characters) nodes; times the alphabet size with array children"),
+    _e("LRU Cache", "cache-replacement", "collection cache-contents key-lookup temporal-locality",
+       "bounded cache that evicts the least recently used item",
+       ["recently used items are likely reused; a long one-off scan flushes the cache"],
+       "O(1) get and put with a hash map plus a doubly linked list", "O(capacity)"),
 
+    # Graphs
+    _e("BFS", "graph-search", "graph tree state-space reachability shortest-path",
+       "reachability and fewest-edge paths from a source; level order",
+       ["edges unweighted, or all of equal non-negative weight, for shortest paths"],
+       "O(V + E)", "O(V)"),
+    _e("DFS", "graph-search", "graph tree state-space reachability connected-components",
+       "reachability, cycle detection, connected components; the core of topological sort and SCC",
+       ["recursion depth reaches V: use an explicit stack on deep graphs"],
+       "O(V + E)", "O(V)"),
+    _e("Bidirectional BFS", "graph-search", "graph state-space shortest-path goal-known",
+       "fewest-edge path between a known source and target, searching from both ends",
+       ["edges unweighted", "edges can be followed backwards from the target"],
+       "O(b^(d/2)) for branching factor b and distance d, against O(b^d) one-sided; O(V + E) worst",
+       "O(b^(d/2)) frontier; O(V) worst"),
+    _e("0-1 BFS", "graph-search", "graph state-space shortest-path edge-weights zero-one-weights",
+       "single-source shortest paths when every edge costs 0 or 1, with a deque",
+       ["every edge weight is 0 or 1"],
+       "O(V + E)", "O(V)"),
+    _e("A*", "graph-search", "graph state-space shortest-path edge-weights goal-known heuristic-available",
+       "shortest path to a known goal, guided by an estimate of the remaining cost",
+       ["edge weights >= 0",
+        "heuristic admissible (never overestimates) for an optimal path; consistent to avoid re-expanding nodes"],
+       "explicit graph with consistent heuristic: O((V + E) log V), as Dijkstra; state spaces: exponential in "
+       "path length worst case, far less with an informative heuristic",
+       "O(V) generated nodes; memory is often the binding limit"),
+    _e("Dijkstra", "greedy", "graph shortest-path edge-weights",
+       "single-source shortest paths with non-negative weights",
+       ["every edge weight >= 0"],
+       "O((V + E) log V) with a binary heap; O(V^2) with an array, better on dense graphs", "O(V)"),
+    _e("Bellman-Ford", "dynamic-programming", "graph shortest-path edge-weights negative-weights directed",
+       "single-source shortest paths with negative weights; detects negative cycles",
+       ["no negative cycle reachable from the source; if one exists it is reported and no shortest path exists"],
+       "O(V E)", "O(V)"),
+    _e("DAG Shortest Paths", "dynamic-programming", "graph shortest-path edge-weights negative-weights dag directed",
+       "single-source shortest or longest paths in a DAG (critical path) by relaxing in topological order",
+       ["graph acyclic; negate weights for longest paths"],
+       "O(V + E)", "O(V)"),
+    _e("Floyd-Warshall", "dynamic-programming",
+       "graph shortest-path all-pairs-distances edge-weights negative-weights directed dense-graph small-n",
+       "all-pairs shortest paths, simplest on dense graphs; transitive closure",
+       ["no negative cycle (one shows as a negative diagonal entry)"],
+       "O(V^3)", "O(V^2)"),
+    _e("Johnson", "greedy", "graph shortest-path all-pairs-distances edge-weights negative-weights directed",
+       "all-pairs shortest paths on sparse graphs with negative weights: Bellman-Ford reweighting, then Dijkstra "
+       "from every vertex",
+       ["no negative cycle"],
+       "O(V E + V (V + E) log V) with a binary heap", "O(V^2) for the distance matrix"),
+    _e("Kruskal", "greedy", "graph spanning-tree edge-weights undirected",
+       "minimum spanning tree or forest from an edge list; suits sparse graphs",
+       ["undirected graph", "uses Union-Find to reject edges that close a cycle"],
+       "O(E log E)", "O(V + E)"),
+    _e("Prim", "greedy", "graph spanning-tree edge-weights undirected dense-graph",
+       "minimum spanning tree grown from one vertex; the array version suits dense graphs",
+       ["undirected graph; on a disconnected graph it spans only the start vertex's component"],
+       "O(E log V) with a binary heap; O(V^2) with an array", "O(V)"),
+    _e("Topological Sort", "graph-search", "graph topological-order dag directed",
+       "order tasks after their prerequisites; detects a cycle (Kahn's algorithm or DFS finishing order)",
+       ["directed graph; an order exists only if it is acyclic, and Kahn's algorithm leaves the cycle's vertices "
+        "unordered"],
+       "O(V + E)", "O(V)"),
+    _e("Tarjan SCC", "graph-search", "graph connected-components directed",
+       "strongly connected components in one DFS; condenses a graph into a DAG; 2-SAT",
+       ["directed graph", "recursion depth reaches V: iterative form on deep graphs"],
+       "O(V + E)", "O(V)"),
+    _e("Union-Find", "disjoint-set", "graph collection connected-components dynamic-updates undirected",
+       "merge sets and test whether two items share a set as connections arrive",
+       ["connections only added, never removed or split"],
+       "O(alpha(n)) amortised per operation with union by rank and path compression (alpha: inverse Ackermann)",
+       "O(n)"),
+    _e("Ford-Fulkerson", "augmenting-paths", "graph max-flow capacities directed",
+       "maximum flow and minimum cut by repeatedly augmenting along any residual path",
+       ["integer (or rational) capacities; with irrational capacities it may not terminate"],
+       "O(E f) for integer capacities and max-flow value f", "O(V + E)"),
+    _e("Edmonds-Karp", "augmenting-paths", "graph max-flow capacities directed",
+       "maximum flow with shortest (BFS) augmenting paths; bound independent of capacities",
+       ["capacities >= 0"],
+       "O(V E^2)", "O(V + E)"),
+    _e("Dinic", "augmenting-paths", "graph max-flow matching capacities directed bipartite large-n",
+       "fast maximum flow with level graphs and blocking flows; unit-capacity bipartite matching",
+       ["capacities >= 0"],
+       "O(V^2 E); O(E sqrt(V)) on unit-capacity bipartite graphs", "O(V + E)"),
+    _e("Hopcroft-Karp", "augmenting-paths", "graph matching bipartite",
+       "maximum-cardinality matching in a bipartite graph",
+       ["bipartite graph", "edges unweighted (weighted assignment: Hungarian Algorithm)"],
+       "O(E sqrt(V))", "O(V + E)"),
+    _e("Hungarian Algorithm", "augmenting-paths", "graph matrix matching edge-weights bipartite small-n",
+       "minimum-cost assignment of n workers to n jobs",
+       ["cost matrix; pad a rectangular one with dummy rows or columns",
+        "negate costs to maximise total weight"],
+       "O(n^3)", "O(n^2)"),
+    _e("TSP (DP Bitmask)", "dynamic-programming", "graph tour edge-weights tiny-n",
+       "exact shortest tour over all vertices (Held-Karp)",
+       ["n up to about 20; larger n needs heuristics or approximation"],
+       "O(2^n n^2)", "O(2^n n)"),
+    _e("LCA (Binary Lifting)", "dynamic-programming", "tree ancestor-query many-queries",
+       "lowest common ancestor and k-th ancestor queries; path queries in trees",
+       ["static rooted tree"],
+       "O(n log n) preprocessing; O(log n) per query", "O(n log n)"),
+    _e("PageRank", "link-analysis", "graph ranking directed",
+       "importance of nodes from link structure: web pages, citations, influence",
+       ["damping factor (typically 0.85) so dangling nodes and sinks do not trap the walk"],
+       "O(V + E) per power iteration; tens of iterations to converge", "O(V + E)"),
 
-def _a(name: str, *tags: Tag) -> Algorithm:
-    """Compact factory for catalog entries."""
-    return Algorithm(name, frozenset(tags))
+    # Range queries
+    _e("Prefix Sums", "precomputed-aggregates", "sequence range-aggregate many-queries",
+       "range sums on a static array in O(1); 2D prefix sums for rectangles",
+       ["array static between queries",
+        "operation forms a group (associative, with an inverse: sum, xor) with O(1) combine and inverse, so a "
+        "range is the difference of two prefixes"],
+       "O(n) build; O(1) per query", "O(n)"),
+    _e("Sparse Table", "precomputed-aggregates", "sequence range-aggregate many-queries",
+       "range min, max or gcd on a static array in O(1)",
+       ["array static",
+        "operation associative and idempotent (min, max, gcd), so two overlapping blocks cover a range"],
+       "O(n log n) build; O(1) per query", "O(n log n)"),
+    _e("Fenwick Tree (BIT)", "precomputed-aggregates", "sequence range-aggregate dynamic-updates many-queries",
+       "prefix and range sums with point updates in a compact array",
+       ["for point updates by delta with range queries, the operation forms an abelian group (associative, "
+        "commutative, invertible: sum, xor); not min or max over arbitrary ranges"],
+       "O(n) build; O(log n) per query or update", "O(n)"),
+    _e("Segment Tree", "precomputed-aggregates", "sequence range-aggregate dynamic-updates many-queries",
+       "range queries under any associative operation with point updates; range updates with lazy propagation",
+       ["queries and point updates: combine operation associative, with an identity (a monoid)",
+        "lazy range updates: updates compose with each other and apply to a node's aggregate in O(1)"],
+       "O(n) build; O(log n) per query or update", "O(n)"),
 
+    # Strings
+    _e("KMP", "pattern-preprocessing", "string pattern-occurrences streaming",
+       "all occurrences of one pattern, reading the text once without backing up",
+       ["one pattern (several: Aho-Corasick)"],
+       "O(n + m) for text length n, pattern length m", "O(m)"),
+    _e("Z-Algorithm", "pattern-preprocessing", "string pattern-occurrences",
+       "length of the longest prefix match at every position; pattern search on pattern + separator + text",
+       ["a separator symbol absent from both strings"],
+       "O(n + m)", "O(n + m)"),
+    _e("Boyer-Moore", "pattern-preprocessing", "string pattern-occurrences",
+       "single-pattern search that skips text; fastest with long patterns over large alphabets",
+       ["random access to the text"],
+       "O(n / m) best; O(n + m) worst for the first match; O(n m) worst for all matches unless the Galil "
+       "rule is added",
+       "O(m + alphabet size)"),
+    _e("Rabin-Karp", "hashing", "string pattern-occurrences multiple-patterns",
+       "rolling-hash search; many patterns of one length; plagiarism and duplicate-block detection",
+       ["each hash hit verified by comparison to rule out collisions"],
+       "O(n + k m + m z) expected for k patterns of length m and z verified hits; O(n m) worst for one pattern "
+       "with many collisions", "O(1) for one pattern; O(k) for k patterns"),
+    _e("Aho-Corasick", "pattern-preprocessing", "string pattern-occurrences multiple-patterns streaming",
+       "all occurrences of many patterns in one pass: dictionary matching, signature scanning",
+       ["patterns known before the text is read"],
+       "O(n + M + z) for total pattern length M and z matches", "O(M) states (times alphabet with a full table)"),
+    _e("Suffix Tree", "string-index", "string pattern-occurrences repeated-substrings many-queries",
+       "many substring queries on one text; longest repeated or common substring",
+       ["text static", "memory: O(n) but with large constant factors"],
+       "O(n) build (Ukkonen, constant alphabet); O(m + occurrences) per query", "O(n)"),
+    _e("Suffix Array", "string-index",
+       "string pattern-occurrences repeated-substrings many-queries low-memory",
+       "a suffix tree's queries in less memory; with the LCP array, repeated and common substrings",
+       ["text static"],
+       "O(n log n) build by prefix doubling with radix sort, O(n) with SA-IS; O(m log n) per query", "O(n)"),
 
-T = Tag  # short alias for catalog readability
+    # Sequence dynamic programming
+    _e("LCS", "dynamic-programming", "sequence string sequence-comparison",
+       "longest common subsequence of two sequences: diff tools, alignment",
+       ["two sequences, lengths n and m"],
+       "O(n m)", "O(n m) to recover the subsequence; O(min(n, m)) for the length (Hirschberg recovers it in linear "
+       "space)"),
+    _e("Edit Distance", "dynamic-programming", "string sequence sequence-comparison",
+       "Levenshtein distance: fewest insertions, deletions and substitutions; spelling correction",
+       ["unit costs or given per-operation costs"],
+       "O(n m)", "O(min(n, m)) for the distance; O(n m) to recover the edits"),
+    _e("LIS", "dynamic-programming", "sequence optimal-subsequence",
+       "longest increasing subsequence",
+       ["items comparable under a total order"],
+       "O(n log n) with binary search over pile tops", "O(n)"),
+    _e("Kadane", "dynamic-programming", "sequence contiguous-range",
+       "maximum-sum contiguous subarray",
+       ["decide whether the empty subarray counts when every value is negative"],
+       "O(n)", "O(1)"),
+    _e("0/1 Knapsack", "dynamic-programming", "collection optimal-selection small-integer-values",
+       "most valuable subset of items within a weight capacity",
+       ["integer weights and a capacity W small enough to tabulate (pseudo-polynomial; NP-hard in general)"],
+       "O(n W)", "O(W) for the value; O(n W) to recover the items"),
+    _e("Coin Change", "dynamic-programming", "collection optimal-selection small-integer-values",
+       "fewest coins to reach an amount, or the number of ways to reach it",
+       ["integer amount A small enough to tabulate",
+        "greedy largest-coin-first is wrong for arbitrary coin systems"],
+       "O(n A) for n denominations", "O(A)"),
+    _e("Matrix Chain Multiply", "dynamic-programming", "sequence optimal-split",
+       "cheapest order to multiply a chain of matrices; the template of interval DP",
+       ["n matrices with compatible dimensions"],
+       "O(n^3)", "O(n^2)"),
+    _e("Viterbi", "dynamic-programming", "sequence time-series hidden-states",
+       "most likely hidden-state sequence of a hidden Markov model: decoding, tagging",
+       ["HMM parameters known: initial, transition and emission probabilities"],
+       "O(T S^2) for T steps and S states", "O(T S)"),
 
+    # Greedy
+    _e("Interval Scheduling", "greedy", "intervals optimal-selection",
+       "most non-overlapping intervals, picking by earliest finish",
+       ["intervals unweighted; weighted ones need DP over intervals sorted by end, O(n log n)"],
+       "O(n log n)", "O(n)"),
+    _e("Huffman Coding", "greedy", "collection prefix-code",
+       "optimal prefix-free code from symbol frequencies; compression",
+       ["symbol frequencies known", "one code per symbol (arithmetic coding beats it on skewed sources)"],
+       "O(n log n) for n symbols", "O(n)"),
 
-# Catalog
+    # Probabilistic structures and hashing
+    _e("Bloom Filter", "hashing", "collection membership approximate-ok low-memory",
+       "set membership with false positives and no false negatives",
+       ["false positives acceptable", "no deletions (Cuckoo Filter or a counting Bloom filter allow them)",
+        "size and hash count fixed from the expected n and target false-positive rate p"],
+       "O(k) per operation for k hash functions",
+       "about 1.44 log2(1/p) bits per item at the optimal k"),
+    _e("Cuckoo Filter", "hashing", "collection membership approximate-ok low-memory dynamic-updates",
+       "approximate membership that also supports deletion",
+       ["false positives acceptable", "only items that were inserted may be deleted",
+        "inserts may fail near full load (about 95% with 4-slot buckets)"],
+       "O(1) lookup and delete; O(1) expected insert", "about (log2(1/p) + 3) / load factor bits per item"),
+    _e("Count-Min Sketch", "hashing", "streaming collection frequency-estimate approximate-ok low-memory",
+       "approximate counts per key and heavy hitters in a stream",
+       ["counts only grow (or stay non-negative); estimates never undercount",
+        "error at most epsilon N with probability 1 - delta, N the total count"],
+       "O(d) per update or query, d = ln(1/delta) rows", "O(w d) counters, w = e / epsilon"),
+    _e("HyperLogLog", "hashing", "streaming collection count-distinct approximate-ok low-memory",
+       "approximate number of distinct items in tiny memory; sketches merge across shards",
+       ["relative error about 1.04 / sqrt(r) for r registers"],
+       "O(1) per item", "r registers of about 6 bits (r = 2048: about 2.3% error in 1.5 KB)"),
+    _e("Consistent Hashing", "hashing", "collection key-assignment dynamic-updates",
+       "assign keys to servers so a server joining or leaving moves only about K/N of K keys",
+       ["virtual nodes per server for an even load"],
+       "O(log N) per lookup on a sorted ring of N (virtual) nodes", "O(N)"),
+    _e("LSH", "hashing", "points tabular-data documents nearest-neighbours approximate-ok high-dimensional large-n",
+       "approximate nearest neighbours and similar pairs in high dimension",
+       ["a hash family matched to the similarity (random hyperplanes for cosine, p-stable for L2, MinHash for "
+        "Jaccard)", "recall tuned through the numbers of bands and rows"],
+       "sublinear query, about O(n^rho) with rho < 1 set by the approximation factor", "O(n L) for L tables"),
+    _e("MinHash", "hashing", "collection documents nearest-neighbours approximate-ok low-memory large-n",
+       "estimate Jaccard similarity of sets; near-duplicate documents with LSH banding",
+       ["items as sets (shingles, tokens)", "standard error at most 1 / (2 sqrt(k)) for k hash functions"],
+       "O(k |set|) per signature", "O(k) per set"),
+    _e("SimHash", "hashing", "documents nearest-neighbours approximate-ok low-memory large-n",
+       "fingerprints where near-duplicate documents differ in few bits (cosine similarity)",
+       ["weighted features per document", "near duplicates found by small Hamming distance"],
+       "O(f b) per document for f features and b bits", "b bits per document (often 64)"),
 
-CATALOG: tuple[Algorithm, ...] = (
+    # Geometry
+    _e("Convex Hull", "plane-sweep", "points convex-hull planar",
+       "smallest convex polygon around points (Andrew's monotone chain)",
+       ["2D points (3D needs other algorithms)", "collinear points handled consistently"],
+       "O(n log n); O(n log h) output-sensitive with Chan's algorithm, h hull points", "O(n)"),
+    _e("Line Sweep", "plane-sweep", "intervals points intersections planar",
+       "overlaps among intervals, segment intersections (Bentley-Ottmann), union of rectangles",
+       ["events sortable along the sweep axis"],
+       "O(n log n + z) to report z overlapping interval pairs; O((n + k) log n) for k segment intersections",
+       "O(n)"),
+    _e("Closest Pair", "divide-and-conquer", "points closest-pair planar",
+       "the two closest points",
+       ["2D points (the method extends to fixed dimension)"],
+       "O(n log n)", "O(n)"),
+    _e("k-d Tree", "space-partitioning", "points nearest-neighbours low-dimensional many-queries",
+       "nearest-neighbour and range queries on low-dimensional points",
+       ["few dimensions (about 20 or fewer); higher dimensions degrade it towards a linear scan",
+        "points static, or the tree rebuilt as they change"],
+       "O(n log n) build; about O(log n) per nearest-neighbour query on well-spread low-dimensional data, O(n) "
+       "worst", "O(n)"),
+    _e("Voronoi Diagram", "space-partitioning", "points spatial-partition nearest-neighbours planar",
+       "regions nearest to each site: nearest-facility queries, coverage (Fortune's sweep)",
+       ["2D sites"],
+       "O(n log n)", "O(n)"),
 
-    # Sorting & Ordering
-    _a("QuickSort",               T.ARRAY, T.SORTING, T.DIVIDE_AND_CONQUER, T.RANDOMIZED),
-    _a("MergeSort",               T.ARRAY, T.SORTING, T.DIVIDE_AND_CONQUER, T.SEQUENCE),
-    _a("HeapSort",                T.ARRAY, T.SORTING),
-    _a("RadixSort",               T.ARRAY, T.SORTING, T.DISCRETE, T.LINEAR),
-    _a("CountingSort",            T.ARRAY, T.SORTING, T.DISCRETE, T.LINEAR),
-    _a("BucketSort",              T.ARRAY, T.SORTING),
-    _a("TimSort",                 T.ARRAY, T.SORTING, T.SEQUENCE),
+    # Scans and sampling
+    _e("Two Pointers", "linear-scan", "sequence element-pair contiguous-range sorted-input",
+       "pair with a given sum in a sorted array; merging; in-place partition and deduplication",
+       ["for pair sums, the array sorted (else O(n log n) to sort first)",
+        "each pointer only moves forward"],
+       "O(n)", "O(1)"),
+    _e("Sliding Window", "linear-scan", "sequence string contiguous-range window-aggregate nonnegative-data streaming",
+       "longest or shortest subarray meeting a condition; per-window sums and counts",
+       ["for variable windows, the condition monotone in the window: once met it stays met as the window "
+        "shrinks (sum <= S) or as it grows (sum >= S), as holds for non-negative values"],
+       "O(n)",
+       "O(1) while the array stays addressable, or O(alphabet) for character counts; O(w) on a stream for exact "
+       "aggregates over a window of w items"),
+    _e("Monotone Stack", "linear-scan", "sequence nearest-larger-smaller",
+       "next or previous greater or smaller element; largest rectangle in a histogram",
+       ["one pass; each item pushed and popped once"],
+       "O(n)", "O(n)"),
+    _e("Monotone Deque", "linear-scan", "sequence window-aggregate streaming",
+       "maximum or minimum of every sliding window",
+       ["window boundaries only move forward"],
+       "O(n) total", "O(w) for window size w"),
+    _e("Reservoir Sampling", "random-sampling", "streaming sequence random-sample low-memory",
+       "uniform sample of k items from a stream of unknown length",
+       ["sampling without replacement", "one pass"],
+       "O(n); O(k (1 + log(n / k))) expected random draws with Algorithm L skipping", "O(k)"),
+    _e("Fisher-Yates Shuffle", "random-sampling", "sequence random-sample",
+       "uniform random permutation in place",
+       ["an unbiased random integer in a range (modulo of a raw random word is biased)"],
+       "O(n)", "O(1)"),
+    _e("FFT", "divide-and-conquer", "sequence time-series convolution frequency-spectrum",
+       "spectrum of a sampled signal; fast convolution and polynomial or big-integer multiplication",
+       ["evenly spaced samples", "radix-2 needs a power-of-2 length: pad, or use mixed-radix or Bluestein",
+        "floating-point rounding: exact integer products need rounding or a number-theoretic transform"],
+       "O(n log n)", "O(n)"),
+    _e("Minimax with Alpha-Beta", "game-tree-search", "state-space action-choice adversarial",
+       "best move in a two-player, turn-based, perfect-information game",
+       ["an evaluation function for positions at the depth cutoff", "zero-sum, deterministic game"],
+       "O(b^d) worst for branching b and depth d; O(b^(d/2)) with perfect move ordering", "O(b d)"),
+    _e("MCTS", "game-tree-search", "state-space environment action-choice adversarial simulator-available",
+       "decisions in large games and planning problems without an evaluation function (UCT)",
+       ["a simulator that plays moves from any state", "playouts or a learned value give useful signal"],
+       "O(iterations x playout length)", "O(nodes expanded), one per iteration"),
 
-    # Searching
-    _a("BinarySearch",            T.ARRAY, T.SEARCH, T.DIVIDE_AND_CONQUER),
-    _a("InterpolationSearch",     T.ARRAY, T.SEARCH, T.NUMERIC),
-    _a("HashTableLookup",         T.KEY_VALUE, T.SEARCH, T.HASHING),
-
-    # Graph: Traversal & Shortest Path
-    _a("BFS",                     T.GRAPH, T.TRAVERSAL, T.SEARCH, T.SHORTEST_PATH),
-    _a("DFS",                     T.GRAPH, T.TRAVERSAL, T.SEARCH, T.BACKTRACKING, T.CONNECTIVITY),
-    _a("Dijkstra",                T.GRAPH, T.WEIGHTED, T.SHORTEST_PATH, T.GREEDY),
-    _a("Bellman-Ford",            T.GRAPH, T.WEIGHTED, T.SHORTEST_PATH, T.DYNAMIC_PROGRAMMING),
-    _a("Floyd-Warshall",          T.GRAPH, T.WEIGHTED, T.SHORTEST_PATH, T.DYNAMIC_PROGRAMMING),
-    _a("A*",                      T.GRAPH, T.WEIGHTED, T.SHORTEST_PATH, T.HEURISTIC),
-    _a("Bidirectional BFS",       T.GRAPH, T.SEARCH, T.SHORTEST_PATH, T.TRAVERSAL),
-
-    # Graph: MST, Flow, Matching
-    _a("Kruskal",                 T.GRAPH, T.SPANNING_TREE, T.GREEDY, T.WEIGHTED),
-    _a("Prim",                    T.GRAPH, T.SPANNING_TREE, T.GREEDY, T.WEIGHTED),
-    _a("Topological Sort",        T.GRAPH, T.DIRECTED, T.SORTING, T.SCHEDULING),
-    _a("Tarjan SCC",              T.GRAPH, T.DIRECTED, T.CONNECTIVITY),
-    _a("Ford-Fulkerson",          T.GRAPH, T.DIRECTED, T.MAX_FLOW, T.WEIGHTED),
-    _a("Edmonds-Karp",            T.GRAPH, T.DIRECTED, T.MAX_FLOW, T.WEIGHTED),
-    _a("Hungarian Algorithm",     T.MATRIX, T.MATCHING, T.OPTIMIZATION, T.WEIGHTED),
-    _a("Hopcroft-Karp",           T.GRAPH, T.MATCHING),
-
-    # Tree Structures
-    _a("Binary Search Tree",      T.TREE, T.SEARCH, T.KEY_VALUE),
-    _a("AVL Tree",                T.TREE, T.SEARCH, T.KEY_VALUE),
-    _a("B-Tree",                  T.TREE, T.SEARCH, T.KEY_VALUE, T.LARGE_SCALE),
-    _a("Trie",                    T.TREE, T.TEXT, T.STRING, T.SEARCH, T.PATTERN_MATCHING),
-    _a("Segment Tree",            T.TREE, T.ARRAY, T.RANGE_QUERY, T.AGGREGATION),
-    _a("Fenwick Tree (BIT)",      T.TREE, T.ARRAY, T.RANGE_QUERY, T.AGGREGATION),
-    _a("Suffix Tree",             T.TREE, T.STRING, T.PATTERN_MATCHING),
-    _a("Suffix Array",            T.ARRAY, T.STRING, T.PATTERN_MATCHING, T.SORTING),
-
-    # Dynamic Programming
-    _a("LCS",                     T.SEQUENCE, T.DYNAMIC_PROGRAMMING, T.OVERLAPPING_SUBPROBLEMS, T.MATCHING, T.SIMILARITY),
-    _a("LIS",                     T.SEQUENCE, T.DYNAMIC_PROGRAMMING, T.MONOTONIC, T.OPTIMAL_SUBSTRUCTURE),
-    _a("Edit Distance",           T.STRING, T.SEQUENCE, T.DYNAMIC_PROGRAMMING, T.OVERLAPPING_SUBPROBLEMS, T.SIMILARITY),
-    _a("0/1 Knapsack",            T.SET, T.OPTIMIZATION, T.DYNAMIC_PROGRAMMING, T.DISCRETE, T.OVERLAPPING_SUBPROBLEMS),
-    _a("Matrix Chain Multiply",   T.SEQUENCE, T.OPTIMIZATION, T.DYNAMIC_PROGRAMMING, T.OVERLAPPING_SUBPROBLEMS),
-    _a("Coin Change",             T.SET, T.OPTIMIZATION, T.DYNAMIC_PROGRAMMING, T.DISCRETE),
-    _a("TSP (DP Bitmask)",        T.GRAPH, T.OPTIMIZATION, T.DYNAMIC_PROGRAMMING, T.NP_HARD, T.DISCRETE),
-    _a("Viterbi",                 T.SEQUENCE, T.DYNAMIC_PROGRAMMING, T.PROBABILISTIC, T.OPTIMAL_SUBSTRUCTURE, T.ENCODING),
-
-    # String Algorithms
-    _a("KMP",                     T.STRING, T.PATTERN_MATCHING, T.LINEAR),
-    _a("Rabin-Karp",              T.STRING, T.PATTERN_MATCHING, T.HASHING, T.RANDOMIZED),
-    _a("Aho-Corasick",            T.STRING, T.PATTERN_MATCHING, T.TEXT, T.TREE),
-    _a("Boyer-Moore",             T.STRING, T.PATTERN_MATCHING, T.HEURISTIC),
-    _a("Z-Algorithm",             T.STRING, T.PATTERN_MATCHING, T.LINEAR),
-
-    # Probabilistic Data Structures
-    _a("Bloom Filter",            T.SET, T.SEARCH, T.HASHING, T.PROBABILISTIC, T.SPARSE),
-    _a("Count-Min Sketch",        T.STREAM, T.FREQUENCY, T.HASHING, T.PROBABILISTIC),
-    _a("HyperLogLog",             T.STREAM, T.FREQUENCY, T.HASHING, T.PROBABILISTIC, T.LARGE_SCALE),
-    _a("Consistent Hashing",      T.KEY_VALUE, T.HASHING, T.PARTITION, T.LARGE_SCALE),
-    _a("Cuckoo Filter",           T.SET, T.SEARCH, T.HASHING, T.PROBABILISTIC),
-
-    # Computational Geometry
-    _a("Convex Hull",             T.POINT_CLOUD, T.SPATIAL, T.SORTING),
-    _a("Line Sweep",              T.INTERVAL, T.SPATIAL, T.SORTING),
-    _a("k-d Tree",                T.POINT_CLOUD, T.TREE, T.SPATIAL, T.SEARCH),
-    _a("Voronoi Diagram",         T.POINT_CLOUD, T.SPATIAL, T.PARTITION),
-
-    # Miscellaneous CS
-    _a("Union-Find",              T.SET, T.CONNECTIVITY, T.GRAPH, T.PARTITION),
-    _a("LRU Cache",               T.KEY_VALUE, T.SEARCH, T.REAL_TIME),
-    _a("Skip List",               T.SEQUENCE, T.SEARCH, T.PROBABILISTIC),
-    _a("Reservoir Sampling",      T.STREAM, T.SAMPLING, T.RANDOMIZED, T.ONLINE),
-    _a("Fisher-Yates Shuffle",    T.ARRAY, T.RANDOMIZED),
-    _a("Monotone Stack",          T.ARRAY, T.SEQUENCE, T.MONOTONIC),
-    _a("Sliding Window",          T.SEQUENCE, T.STREAM, T.AGGREGATION, T.ONLINE, T.INTERVAL),
-    _a("Two Pointers",            T.ARRAY, T.SEQUENCE, T.SEARCH, T.LINEAR),
-    _a("FFT",                     T.SEQUENCE, T.TRANSFORM, T.DIVIDE_AND_CONQUER, T.FREQUENCY),
-
-    # Regression
-    _a("Linear Regression (OLS)", T.NUMERIC, T.TABLE, T.REGRESSION, T.LINEAR, T.CONTINUOUS),
-    _a("Logistic Regression",     T.NUMERIC, T.TABLE, T.CLASSIFICATION, T.LINEAR, T.PROBABILISTIC),
-    _a("Ridge Regression (L2)",   T.NUMERIC, T.TABLE, T.REGRESSION, T.LINEAR),
-    _a("Lasso Regression (L1)",   T.NUMERIC, T.TABLE, T.REGRESSION, T.LINEAR, T.FEATURE_SELECTION, T.SPARSE),
-    _a("Elastic Net",             T.NUMERIC, T.TABLE, T.REGRESSION, T.LINEAR, T.FEATURE_SELECTION),
-
-    # Classification
-    _a("SVM",                     T.NUMERIC, T.CLASSIFICATION, T.KERNEL, T.HIGH_DIMENSIONALITY),
-    _a("Decision Tree",           T.TABLE, T.CLASSIFICATION, T.REGRESSION, T.TREE),
-    _a("Random Forest",           T.TABLE, T.CLASSIFICATION, T.REGRESSION, T.ENSEMBLE),
-    _a("XGBoost",                 T.TABLE, T.CLASSIFICATION, T.REGRESSION, T.ENSEMBLE, T.GRADIENT_BASED, T.LARGE_SCALE),
-    _a("k-NN",                    T.NUMERIC, T.CLASSIFICATION, T.REGRESSION, T.SEARCH, T.SPATIAL),
-    _a("Naive Bayes",             T.TABLE, T.CLASSIFICATION, T.PROBABILISTIC, T.BAYESIAN, T.TEXT),
-    _a("AdaBoost",                T.TABLE, T.CLASSIFICATION, T.ENSEMBLE),
+    # Regression and classification
+    _e("Linear Regression (OLS)", "linear-model", "tabular-data numeric-prediction labelled interpretable",
+       "numeric target as a linear function of features; a baseline with readable coefficients",
+       ["target linear in the (possibly transformed) features",
+        "full column rank (no perfectly collinear features) for unique coefficients and the normal equations; "
+        "rank-deficient data takes the minimum-norm fit by SVD or pseudoinverse",
+        "independent errors with constant variance for valid intervals and tests"],
+       "O(n d^2 + d^3) via QR or normal equations", "O(n d)"),
+    _e("Ridge Regression (L2)", "linear-model",
+       "tabular-data numeric-prediction labelled correlated-features high-dimensional",
+       "linear regression with shrunk coefficients; stable under collinear features",
+       ["features standardised (the penalty depends on scale)", "penalty strength tuned by cross-validation"],
+       "O(n d^2 + d^3) closed form; O(n^2 d + n^3) through the dual when d > n", "O(n d + d^2)"),
+    _e("Lasso Regression (L1)", "linear-model",
+       "tabular-data numeric-prediction feature-subset labelled high-dimensional sparse-solution interpretable",
+       "linear regression that sets most coefficients to zero, selecting features",
+       ["features standardised", "penalty strength tuned",
+        "from a group of correlated features it keeps one, chosen unstably"],
+       "O(n d) per coordinate-descent sweep", "O(n d)"),
+    _e("Elastic Net", "linear-model",
+       "tabular-data numeric-prediction feature-subset labelled high-dimensional sparse-solution "
+       "correlated-features",
+       "L1 plus L2 penalty: sparse, yet keeps groups of correlated features together",
+       ["features standardised", "penalty strength and L1/L2 mix tuned"],
+       "O(n d) per coordinate-descent sweep", "O(n d)"),
+    _e("L1 Regularization Path", "linear-model",
+       "tabular-data feature-subset labelled sparse-solution high-dimensional interpretable",
+       "the order in which features enter a lasso model as the penalty weakens (LARS, pathwise coordinate descent)",
+       ["linear model", "features standardised"],
+       "LARS: about one least-squares fit, O(n d^2 + d^3) when n > d; coordinate descent: O(n d) per sweep per "
+       "penalty value", "O(n d)"),
+    _e("Logistic Regression", "linear-model", "tabular-data class-label labelled interpretable",
+       "class probabilities with linear log-odds; a calibrated, readable baseline",
+       ["log-odds linear in the features", "regularise when classes are perfectly separable",
+        "features scaled for the solver"],
+       "O(n d) per iteration of the optimiser", "O(n d) data; O(d) per class for weights"),
+    _e("LDA (Linear Discriminant)", "linear-model", "tabular-data class-label dimension-reduction labelled",
+       "linear classifier, and a supervised projection onto at most c - 1 dimensions for c classes",
+       ["classes roughly Gaussian with a shared covariance", "n well above d, or a shrinkage estimate"],
+       "O(n d^2 + d^3)", "O(d^2)"),
+    _e("SVM", "kernel-method", "tabular-data class-label labelled nonlinear high-dimensional small-n",
+       "maximum-margin classifier; kernels give nonlinear boundaries",
+       ["features scaled", "kernel, C and kernel width tuned",
+        "kernel versions practical up to tens of thousands of samples; linear SVM scales further"],
+       "kernel: O(n^2) kernel evaluations, O(d) each for d dense features, plus between O(n^2) and O(n^3) for "
+       "the solver; linear: O(n d) per epoch",
+       "kernel matrix up to O(n^2); support vectors kept for prediction"),
+    _e("Decision Tree", "tree-based",
+       "tabular-data class-label numeric-prediction labelled interpretable nonlinear categorical-features",
+       "readable if-then rules; mixed feature types without scaling",
+       ["depth or leaf size limited, else it overfits", "high variance: small data changes reshape the tree"],
+       "about O(n d log n) to build a balanced tree", "O(nodes)"),
+    _e("Random Forest", "tree-based",
+       "tabular-data class-label numeric-prediction labelled nonlinear categorical-features high-dimensional",
+       "strong default for tabular data; averaging decorrelated trees lowers variance",
+       ["predictions are an average, not readable rules", "extrapolates no trend beyond the training range"],
+       "about O(T f n log n) for T trees trying f features per split", "O(T nodes)"),
+    _e("XGBoost", "tree-based", "tabular-data class-label numeric-prediction labelled nonlinear large-n",
+       "gradient-boosted trees; top accuracy on tabular data; handles missing values",
+       ["learning rate, depth and number of rounds tuned; early stopping on validation data"],
+       "O(T D N + N log n) for T trees of depth D and N non-missing entries (exact greedy with column blocks); "
+       "histogram mode searches bins instead",
+       "O(N) data plus trees"),
+    _e("AdaBoost", "tree-based", "tabular-data class-label labelled nonlinear",
+       "boosts weak learners (usually stumps) into a strong classifier",
+       ["label noise and outliers get exponentially growing weight"],
+       "O(T x weak-learner cost); stumps on presorted features: O(n d) per round", "O(n) weights plus T learners"),
+    _e("k-NN", "similarity-based",
+       "tabular-data points class-label numeric-prediction labelled nonlinear small-n low-dimensional",
+       "label or value from the k nearest training samples; no training step",
+       ["a meaningful distance; features scaled", "distances lose contrast in high dimension"],
+       "O(1) to train; O(n d) per query by brute force, less with a k-d tree in low dimension", "O(n d)"),
+    _e("Naive Bayes", "bayesian-inference",
+       "tabular-data documents class-label labelled categorical-features high-dimensional small-n",
+       "fast baseline classifier; text and spam classification",
+       ["features conditionally independent given the class; when violated, neither probabilities nor ranking "
+        "are guaranteed, though classification is often still useful", "smoothing for values unseen in training"],
+       "O(n d) to train; O(c d) per prediction for c classes", "O(c d)"),
 
     # Clustering
-    _a("K-Means",                 T.NUMERIC, T.CLUSTERING, T.ITERATIVE, T.UNLABELED),
-    _a("DBSCAN",                  T.NUMERIC, T.CLUSTERING, T.DENSITY_ESTIMATION, T.SPATIAL, T.UNLABELED),
-    _a("Hierarchical Clustering", T.NUMERIC, T.CLUSTERING, T.TREE, T.UNLABELED),
-    _a("GMM (EM)",                T.NUMERIC, T.CLUSTERING, T.PROBABILISTIC, T.ITERATIVE, T.UNLABELED),
-    _a("Spectral Clustering",     T.NUMERIC, T.CLUSTERING, T.SPECTRAL, T.GRAPH, T.UNLABELED),
-    _a("Mean Shift",              T.NUMERIC, T.CLUSTERING, T.DENSITY_ESTIMATION, T.KERNEL, T.UNLABELED),
+    _e("K-Means", "expectation-maximisation", "tabular-data points clusters unlabelled large-n",
+       "partition into k compact clusters of similar size",
+       ["k known", "clusters roughly spherical and of similar size; Euclidean distance; features scaled",
+        "converges to a local optimum: k-means++ seeding and restarts"],
+       "O(n k d) per iteration", "O(n d + k d)"),
+    _e("DBSCAN", "density-based",
+       "points tabular-data clusters unlabelled arbitrary-shapes unknown-cluster-count outliers-present "
+       "low-dimensional",
+       "clusters of arbitrary shape found by density; marks noise points",
+       ["eps and minPts chosen", "one density level: fails when clusters differ in density"],
+       "O(n log n) on average with a spatial index in low dimension; O(n^2) worst", "O(n)"),
+    _e("Hierarchical Clustering", "greedy",
+       "tabular-data points clusters unlabelled unknown-cluster-count small-n interpretable",
+       "a dendrogram of nested clusters, cut at any level",
+       ["a distance and a linkage: single linkage chains, Ward assumes Euclidean distance"],
+       "O(n^2) for single linkage (SLINK); O(n^2 log n) for general linkages; O(n^3) naive", "O(n^2)"),
+    _e("GMM (EM)", "expectation-maximisation",
+       "tabular-data points clusters model-parameters unlabelled latent-variables uncertainty-needed",
+       "soft clustering with elliptical clusters; density estimation",
+       ["k known", "data roughly a mixture of Gaussians", "local optimum: initialisation matters",
+        "covariances regularised or constrained: a component collapsing onto one point makes the likelihood "
+        "unbounded"],
+       "O(n k d^2 + k d^3) per iteration with full covariances", "O(n k + k d^2)"),
+    _e("Spectral Clustering", "matrix-decomposition",
+       "points tabular-data graph clusters unlabelled arbitrary-shapes small-n",
+       "clusters by connectivity of a similarity graph; non-convex shapes",
+       ["k known", "affinity graph and its scale chosen"],
+       "O(n^3) with a full eigendecomposition; less with a sparse affinity and a few eigenvectors", "O(n^2) dense"),
+    _e("Mean Shift", "density-based",
+       "points clusters unlabelled unknown-cluster-count arbitrary-shapes low-dimensional small-n",
+       "clusters at density modes, their number found automatically; image segmentation",
+       ["bandwidth chosen; it sets the number of clusters"],
+       "O(n^2 d) per iteration naively", "O(n d)"),
 
-    # Dimensionality Reduction
-    _a("PCA",                     T.NUMERIC, T.DIMENSIONALITY_REDUCTION, T.LINEAR, T.UNLABELED, T.DECOMPOSITION),
-    _a("t-SNE",                   T.NUMERIC, T.DIMENSIONALITY_REDUCTION, T.NONLINEAR, T.EMBEDDING),
-    _a("UMAP",                    T.NUMERIC, T.DIMENSIONALITY_REDUCTION, T.NONLINEAR, T.EMBEDDING, T.LARGE_SCALE),
-    _a("LDA (Linear Discriminant)", T.NUMERIC, T.DIMENSIONALITY_REDUCTION, T.LINEAR, T.CLASSIFICATION, T.LABELED),
-    _a("SVD",                     T.MATRIX, T.DECOMPOSITION, T.DIMENSIONALITY_REDUCTION, T.LINEAR),
-    _a("NMF",                     T.MATRIX, T.DECOMPOSITION, T.ENCODING, T.TEXT),
-    _a("Autoencoder",             T.NUMERIC, T.DIMENSIONALITY_REDUCTION, T.NONLINEAR, T.NEURAL_NETWORK, T.ENCODING),
+    # Dimensionality reduction
+    _e("PCA", "matrix-decomposition",
+       "tabular-data matrix dimension-reduction unlabelled correlated-features high-dimensional",
+       "linear projection keeping the most variance; decorrelation, denoising, compression",
+       ["structure is linear", "features centred, and scaled when units differ",
+        "high variance taken to mean importance"],
+       "O(n d^2 + d^3) via the covariance; O(n d k) randomised for k components", "O(d^2 + n d)"),
+    _e("SVD", "matrix-decomposition", "matrix documents dimension-reduction",
+       "low-rank approximation, pseudo-inverse, latent semantic analysis",
+       ["none: every matrix has one"],
+       "O(min(m n^2, m^2 n)) for an m x n matrix; O(m n k) for the top k (randomised or Lanczos)", "O(m n)"),
+    _e("NMF", "matrix-decomposition", "matrix documents dimension-reduction nonnegative-data unlabelled",
+       "parts-based factors: topics, spectra, image parts",
+       ["every entry >= 0", "rank k chosen", "factors not unique; local optimum"],
+       "O(m n k) per iteration", "O((m + n) k)"),
+    _e("t-SNE", "manifold-learning", "tabular-data dimension-reduction unlabelled nonlinear",
+       "2D or 3D map of local neighbourhoods for visual inspection",
+       ["perplexity tuned", "distances between clusters and cluster sizes carry no meaning",
+        "the standard form embeds no new points"],
+       "O(n^2) exact; O(n log n) per iteration with Barnes-Hut", "O(n^2) exact; O(n) Barnes-Hut"),
+    _e("UMAP", "manifold-learning", "tabular-data dimension-reduction unlabelled nonlinear large-n",
+       "nonlinear reduction for visualisation and features; faster than t-SNE; embeds new points",
+       ["n_neighbors and min_dist tuned", "global distances only partly preserved"],
+       "approximate k-nearest-neighbour graph (empirically about O(n^1.14)) plus SGD epochs linear in its edges",
+       "O(n k) for the neighbour graph"),
+    _e("Autoencoder", "neural-network", "tabular-data images dimension-reduction anomalies unlabelled nonlinear",
+       "nonlinear compression; anomaly score from reconstruction error; denoising",
+       ["enough data", "bottleneck size and architecture tuned"],
+       "O(epochs x n x P) for P parameters", "O(P) plus batch activations"),
 
-    # Neural Networks
-    _a("MLP",                     T.NUMERIC, T.CLASSIFICATION, T.REGRESSION, T.NEURAL_NETWORK, T.GRADIENT_BASED),
-    _a("CNN",                     T.IMAGE, T.GRID, T.CLASSIFICATION, T.NEURAL_NETWORK, T.SPATIAL),
-    _a("RNN / LSTM / GRU",       T.SEQUENCE, T.TIME_SERIES, T.NEURAL_NETWORK, T.TEMPORAL, T.PREDICTION),
-    _a("Transformer",             T.SEQUENCE, T.TEXT, T.NEURAL_NETWORK, T.GENERATION, T.LARGE_SCALE),
-    _a("GAN",                     T.IMAGE, T.GENERATION, T.NEURAL_NETWORK),
-    _a("VAE",                     T.GENERATION, T.NEURAL_NETWORK, T.PROBABILISTIC, T.ENCODING),
-    _a("Diffusion Model",         T.IMAGE, T.GENERATION, T.NEURAL_NETWORK, T.ITERATIVE, T.PROBABILISTIC),
-    _a("GNN",                     T.GRAPH, T.NEURAL_NETWORK, T.CLASSIFICATION, T.EMBEDDING),
+    # Neural networks
+    _e("MLP", "neural-network", "tabular-data class-label numeric-prediction labelled nonlinear large-n",
+       "general nonlinear function approximation",
+       ["plenty of labelled data", "scaled inputs", "architecture and learning rate tuned"],
+       "O(epochs x n x P) for P parameters", "O(P) plus batch activations"),
+    _e("CNN", "neural-network", "images time-series class-label labelled large-n",
+       "images, audio and other grid data with local, translation-invariant patterns",
+       ["grid-structured input", "large labelled set, or pretrained weights to fine-tune"],
+       "per conv layer O(H W C_in C_out K^2) for an H x W map and K x K kernels, per sample per pass",
+       "O(P) plus activations"),
+    _e("RNN / LSTM / GRU", "neural-network",
+       "sequence time-series documents class-label forecast labelled",
+       "sequence modelling with a running state; step-by-step streaming inference",
+       ["steps computed in order, so training does not parallelise over time",
+        "memory of distant steps limited (LSTM and GRU ease vanishing gradients)"],
+       "O(T (d h + h^2)) per sequence of length T with input size d and hidden size h",
+       "O(T h) activations for training"),
+    _e("Transformer", "neural-network",
+       "sequence documents time-series class-label embedding generated-samples labelled long-range-context large-n",
+       "attention-based sequence modelling: language, code, vision, long contexts",
+       ["large data or a pretrained model", "cost quadratic in sequence length"],
+       "O(T^2 d + T d^2) per layer for length T and width d",
+       "O(T^2) attention scores per head in the standard form; O(T) with memory-efficient attention"),
+    _e("GNN", "neural-network", "graph class-label numeric-prediction embedding labelled",
+       "node, edge and graph prediction from structure and features (message passing)",
+       ["node or edge features", "many layers over-smooth node representations"],
+       "O(L (E c_m + V c_u)) per forward pass for L layers, message cost c_m per edge and update cost c_u per "
+       "node: O(L (E d + V d^2)) with shared node transforms of width d, O(L E d^2) with edge MLPs",
+       "O(V d + E) with sparse aggregation, O(E d) when messages are formed per edge; training keeps every "
+       "layer's activations"),
+    _e("GAN", "neural-network", "images generated-samples unlabelled large-n",
+       "sharp, realistic sample generation",
+       ["unstable adversarial training; mode collapse", "no likelihood to evaluate the fit"],
+       "O(epochs x n x (generator + discriminator cost))",
+       "O(P + A) for P parameters and A activations kept for backpropagation (grows with batch size and "
+       "resolution)"),
+    _e("VAE", "neural-network", "images tabular-data generated-samples dimension-reduction unlabelled latent-variables",
+       "generative model with a smooth latent space and a likelihood bound",
+       ["image samples blurrier than GAN or diffusion output"],
+       "O(epochs x n x network cost)",
+       "O(P + A) for P parameters and A activations kept for backpropagation (grows with batch size and "
+       "resolution)"),
+    _e("Diffusion Model", "neural-network", "images generated-samples unlabelled large-n",
+       "state-of-the-art image and audio generation",
+       ["slow sampling: tens to thousands of network evaluations per sample", "large data and compute"],
+       "training O(epochs x n x network cost); sampling O(S x network cost) for S denoising steps",
+       "O(P + A) for P parameters and A activations kept for backpropagation in training (grows with batch "
+       "size and resolution)"),
 
-    # Feature Selection
-    _a("Mutual Information",      T.FEATURE_SELECTION, T.INFORMATION_THEORETIC, T.NONLINEAR),
-    _a("Chi-Square Test",         T.FEATURE_SELECTION, T.DISCRETE, T.TABLE),
-    _a("L1 Regularization Path",  T.FEATURE_SELECTION, T.LINEAR, T.SPARSE),
-    _a("RFE",                     T.FEATURE_SELECTION, T.ITERATIVE, T.ENSEMBLE),
+    # Feature selection and dependence
+    _e("Mutual Information", "dependence-measure",
+       "tabular-data dependence-score feature-subset labelled nonlinear",
+       "rank features by any dependence on the target, linear or not",
+       ["enough samples for the estimate; continuous variables need binning or a k-NN estimator",
+        "scores each feature alone: misses interactions and redundancy"],
+       "O(n) per feature for discrete values; O(n log n) with the k-NN estimator", "O(n)"),
+    _e("Chi-Square Test", "dependence-measure",
+       "tabular-data dependence-score feature-subset labelled categorical-features",
+       "test independence of two categorical variables; filter categorical features",
+       ["counts of independent observations", "expected count in each cell about 5 or more"],
+       "O(n + r c) for an r x c table", "O(r c)"),
+    _e("RFE", "greedy", "tabular-data feature-subset labelled",
+       "recursively drop the least important features according to a fitted model",
+       ["the model exposes coefficients or importances", "one model fit per round"],
+       "O((d / s) x model fit cost) removing s features per round", "the model's"),
 
-    # Time Series
-    _a("ARIMA",                   T.TIME_SERIES, T.PREDICTION, T.LINEAR, T.TEMPORAL),
-    _a("Exponential Smoothing",   T.TIME_SERIES, T.PREDICTION, T.TEMPORAL),
-    _a("Prophet",                 T.TIME_SERIES, T.PREDICTION, T.TEMPORAL, T.LARGE_SCALE),
-    _a("Kalman Filter",           T.TIME_SERIES, T.PREDICTION, T.PROBABILISTIC, T.LINEAR, T.ONLINE),
-    _a("HMM",                     T.SEQUENCE, T.TIME_SERIES, T.PROBABILISTIC, T.TEMPORAL, T.ENCODING),
+    # Time series
+    _e("ARIMA", "statistical-time-series", "time-series forecast seasonality",
+       "univariate forecasting from autocorrelation; SARIMA adds seasonal terms",
+       ["stationary after differencing", "linear dynamics", "orders (p, d, q) chosen, e.g. by AIC"],
+       "O(n r^2) per likelihood evaluation with the Kalman filter, r = max(p, q + 1), times optimiser iterations",
+       "O(n)"),
+    _e("Exponential Smoothing", "statistical-time-series", "time-series forecast seasonality streaming",
+       "fast forecasts from level, trend and season (Holt-Winters)",
+       ["patterns change smoothly", "a fixed season length"],
+       "O(n)", "O(season length)"),
+    _e("Prophet", "statistical-time-series", "time-series forecast seasonality interpretable",
+       "business series with several seasonalities, holidays and trend changes",
+       ["history covering several seasonal cycles",
+        "an additive trend + seasonality + holidays model; short-term autocorrelation is not modelled"],
+       "O(n f) per optimiser iteration for f regressors (trend, Fourier terms, holidays)", "O(n f)"),
+    _e("Kalman Filter", "state-space-model", "time-series hidden-states noisy-observations streaming",
+       "track a hidden state from noisy measurements in real time; sensor fusion",
+       ["linear dynamics and observations with Gaussian noise (extended or unscented variants for mild "
+        "nonlinearity)", "model and noise covariances known"],
+       "O(s^3 + s^2 r + s r^2 + r^3) per step for state dimension s and measurement dimension r",
+       "O(s^2 + s r + r^2)"),
+    _e("Particle Filter", "state-space-model",
+       "time-series hidden-states noisy-observations streaming nonlinear",
+       "state tracking with nonlinear dynamics or non-Gaussian noise",
+       ["dynamics can be sampled and the observation likelihood evaluated",
+        "particles needed grow quickly with the state dimension"],
+       "O(N) per step for N particles", "O(N s)"),
+    _e("HMM", "state-space-model",
+       "sequence time-series hidden-states model-parameters latent-variables",
+       "discrete hidden states behind observations: tagging, speech, regime detection",
+       ["hidden state depends only on the previous state", "observations independent given the state"],
+       "O(T S^2) for forward-backward and per Baum-Welch iteration, T steps, S states", "O(T S)"),
+    _e("CUSUM", "change-detection", "time-series streaming change-points",
+       "detect a shift in the mean of a stream as early as possible",
+       ["pre-change mean (and variance) known or estimated", "threshold set for the false-alarm rate"],
+       "O(1) per item", "O(1)"),
+    _e("ADWIN", "change-detection", "streaming time-series change-points concept-drift",
+       "adaptive window that drops old data when the mean changes; drift detection for online learners",
+       ["values bounded (its test uses a Hoeffding-type bound)", "detects change in the mean"],
+       "O(log W) amortised per item for window length W", "O(log W)"),
 
     # Recommendation
-    _a("Collaborative Filtering", T.TABLE, T.RECOMMENDATION, T.SIMILARITY, T.SPARSE),
-    _a("Matrix Factorization",    T.MATRIX, T.RECOMMENDATION, T.DECOMPOSITION, T.SPARSE, T.LARGE_SCALE),
-    _a("Content-Based Filtering", T.TABLE, T.TEXT, T.RECOMMENDATION, T.SIMILARITY),
+    _e("Collaborative Filtering", "similarity-based", "user-item-interactions recommendations sparse-data",
+       "recommend from the interactions of similar users or items (neighbourhood-based)",
+       ["enough overlapping interactions", "new users and items have no neighbours (cold start)"],
+       "item-item similarities up to O(m^2 u) for m items and u users, less on sparse data; O(k) per "
+       "prediction with k neighbours",
+       "O(m^2), or O(m k) keeping the top k"),
+    _e("Matrix Factorization", "matrix-decomposition",
+       "user-item-interactions matrix recommendations sparse-data large-n latent-variables",
+       "latent factors for users and items (ALS or SGD); scalable recommendations",
+       ["enough interactions per user and item", "rank k chosen", "cold start for new users and items"],
+       "O(nnz k) per SGD epoch; O(nnz k^2 + (u + m) k^3) per ALS sweep", "O((u + m) k)"),
+    _e("Content-Based Filtering", "similarity-based",
+       "user-item-interactions documents tabular-data recommendations cold-start",
+       "recommend items similar to those a user liked, by item features",
+       ["item features (text, attributes) available", "recommendations stay close to past taste"],
+       "O(m f) per user to score m items with f features", "O(m f)"),
 
-    # Anomaly Detection
-    _a("Isolation Forest",        T.TABLE, T.ANOMALY_DETECTION, T.TREE, T.ENSEMBLE, T.UNLABELED),
-    _a("One-Class SVM",           T.NUMERIC, T.ANOMALY_DETECTION, T.KERNEL, T.UNLABELED),
-    _a("LOF",                     T.NUMERIC, T.ANOMALY_DETECTION, T.DENSITY_ESTIMATION, T.SPATIAL),
-    _a("ADWIN",                   T.STREAM, T.ANOMALY_DETECTION, T.ONLINE, T.TEMPORAL),
+    # Anomaly detection
+    _e("Isolation Forest", "tree-based", "tabular-data anomalies unlabelled high-dimensional large-n",
+       "score outliers by how few random splits isolate them",
+       ["anomalies few and different",
+        "scores need no contamination rate; giving one only moves the threshold from its automatic default",
+        "misses local anomalies inside dense regions"],
+       "O(t s log s) to train t trees on subsamples of s (default 256); O(t log s) per point", "O(t s)"),
+    _e("One-Class SVM", "kernel-method", "tabular-data anomalies unlabelled nonlinear small-n",
+       "boundary around normal data for novelty detection",
+       ["training data mostly normal", "kernel width and nu tuned", "features scaled"],
+       "O(n^2) kernel evaluations, O(d) each for d dense features, plus between O(n^2) and O(n^3) for the "
+       "solver", "O(n^2) kernel matrix worst case"),
+    _e("LOF", "density-based", "tabular-data points anomalies unlabelled varying-density",
+       "outliers relative to the density of their own neighbourhood",
+       ["neighbourhood size k chosen", "a meaningful distance"],
+       "O(n^2) brute force; about O(n log n) with a spatial index in low dimension", "O(n k)"),
 
-    # Information Retrieval & NLP
-    _a("TF-IDF",                  T.TEXT, T.RANKING, T.FREQUENCY, T.SPARSE),
-    _a("BM25",                    T.TEXT, T.RANKING, T.FREQUENCY, T.PROBABILISTIC),
-    _a("PageRank",                T.GRAPH, T.RANKING, T.ITERATIVE),
-    _a("Word2Vec",                T.TEXT, T.EMBEDDING, T.NEURAL_NETWORK, T.SIMILARITY),
-    _a("BERT Embedding",          T.TEXT, T.EMBEDDING, T.NEURAL_NETWORK, T.LARGE_SCALE),
+    # Retrieval and representation
+    _e("TF-IDF", "term-weighting", "documents embedding ranking",
+       "term weights by frequency in a document against the corpus; sparse vectors for search and features",
+       ["bag of words: word order and synonyms ignored"],
+       "O(total tokens)", "O(non-zero term-document pairs)"),
+    _e("BM25", "term-weighting", "documents ranking many-queries",
+       "rank documents for keyword queries; the standard lexical search baseline",
+       ["relevance shows as shared keywords", "k1 and b tuned", "an inverted index"],
+       "O(total posting-list length of the query terms) per query", "O(total postings)"),
+    _e("Word2Vec", "neural-network", "documents embedding unlabelled large-n",
+       "word vectors from co-occurrence (skip-gram, CBOW)",
+       ["large corpus", "one vector per word: no senses by context, nothing for unseen words"],
+       "O(tokens x window x (negative samples + 1) x dimension) per epoch", "O(vocabulary x dimension)"),
+    _e("BERT Embedding", "neural-network", "documents embedding long-range-context",
+       "contextual text embeddings for semantic search, clustering and classification",
+       ["a pretrained model; inputs up to 512 tokens", "a GPU for throughput"],
+       "O(L (T^2 h + T h^2)) per text for L layers, T tokens, width h", "about 110M parameters (base)"),
+    _e("Apriori / FP-Growth", "frequent-pattern-mining", "transactions frequent-itemsets",
+       "frequent itemsets and association rules: market baskets",
+       ["a minimum support threshold; low thresholds explode the output"],
+       "exponential in the worst case; Apriori rescans the data per itemset size, FP-Growth scans it twice",
+       "candidate sets (Apriori) or the FP-tree"),
 
-    # Optimization
-    _a("Gradient Descent",        T.OPTIMIZATION, T.GRADIENT_BASED, T.ITERATIVE, T.CONTINUOUS),
-    _a("SGD",                     T.OPTIMIZATION, T.GRADIENT_BASED, T.ITERATIVE, T.LARGE_SCALE, T.ONLINE),
-    _a("Adam",                    T.OPTIMIZATION, T.GRADIENT_BASED, T.ITERATIVE, T.CONTINUOUS),
-    _a("Simulated Annealing",     T.OPTIMIZATION, T.HEURISTIC, T.RANDOMIZED, T.DISCRETE, T.CONTINUOUS),
-    _a("Genetic Algorithm",       T.OPTIMIZATION, T.HEURISTIC, T.RANDOMIZED, T.DISCRETE, T.NP_HARD),
-    _a("Bayesian Optimization",   T.OPTIMIZATION, T.BAYESIAN, T.CONTINUOUS, T.APPROXIMATION),
-    _a("Simplex (LP)",            T.OPTIMIZATION, T.LINEAR, T.CONTINUOUS),
-    _a("Interior Point",          T.OPTIMIZATION, T.CONTINUOUS, T.LINEAR),
+    # Optimisation
+    _e("Gradient Descent", "gradient-based", "objective-function optimum differentiable",
+       "minimise a differentiable function by steps against the gradient",
+       ["gradient computable", "step size tuned", "global optimum only when the objective is convex"],
+       "O(1/epsilon) iterations to epsilon accuracy on smooth convex objectives; O(log(1/epsilon)) when "
+       "strongly convex; each iteration one full gradient",
+       "O(parameters)"),
+    _e("SGD", "gradient-based", "objective-function tabular-data optimum differentiable non-convex large-n",
+       "minimise an average loss over many samples with minibatch gradients",
+       ["objective a sum over samples", "learning-rate schedule tuned"],
+       "O(batch x per-sample gradient cost) per step", "O(parameters)"),
+    _e("Adam", "gradient-based", "objective-function optimum differentiable non-convex large-n",
+       "default optimiser for neural networks: per-parameter adaptive steps",
+       ["stochastic gradients", "learning rate tuned"],
+       "O(parameters) per step beyond the gradient", "O(3 x parameters): weights and two moment estimates"),
+    _e("Simulated Annealing", "metaheuristic",
+       "objective-function state-space optimum black-box non-convex approximate-ok",
+       "escape local optima in combinatorial or continuous search",
+       ["a neighbour move", "a cooling schedule tuned", "no optimality guarantee in finite time"],
+       "O(iterations x evaluation cost)", "O(one solution)"),
+    _e("Genetic Algorithm", "metaheuristic",
+       "objective-function state-space optimum black-box non-convex approximate-ok",
+       "population search over encoded solutions",
+       ["encoding, crossover and mutation designed for the problem", "many evaluations",
+        "no optimality guarantee"],
+       "O(generations x population x evaluation cost)", "O(population x solution size)"),
+    _e("Bayesian Optimization", "bayesian-inference",
+       "objective-function optimum black-box expensive-evaluation non-convex approximate-ok",
+       "optimise an expensive black box in few evaluations: hyperparameter tuning",
+       ["few dimensions (about 20 or fewer)", "evaluations costly enough to justify the model"],
+       "O(t^3) per step to refit a Gaussian process on t evaluations", "O(t^2)"),
+    _e("Simplex (LP)", "mathematical-programming", "objective-function optimum linear-program",
+       "linear programs; warm restarts in branch-and-bound for integer programs",
+       ["linear objective and constraints", "integer variables need branch-and-bound on top"],
+       "exponential worst case; usually a small multiple of the constraint count in pivots",
+       "O(m n) tableau for m constraints, n variables"),
+    _e("Interior Point", "mathematical-programming", "objective-function optimum linear-program large-n",
+       "large linear and convex programs with a polynomial bound",
+       ["convex problem (linear, quadratic, conic)"],
+       "O(sqrt(nu) log(1/epsilon)) Newton iterations for path-following with barrier parameter nu (m for m "
+       "inequality constraints under the log barrier), each a linear solve",
+       "the Newton (KKT) system: O(N^2) dense for N variables and constraints; sparse, set by fill-in"),
 
-    # Probabilistic & Bayesian
-    _a("Bayesian Network",        T.GRAPH, T.PROBABILISTIC, T.BAYESIAN, T.DIRECTED),
-    _a("MCMC",                    T.SAMPLING, T.PROBABILISTIC, T.BAYESIAN, T.HIGH_DIMENSIONALITY, T.ITERATIVE),
-    _a("EM (Expectation-Max)",    T.ITERATIVE, T.PROBABILISTIC, T.OPTIMIZATION, T.UNLABELED),
-    _a("Variational Inference",   T.PROBABILISTIC, T.BAYESIAN, T.OPTIMIZATION, T.APPROXIMATION, T.LARGE_SCALE),
+    # Bayesian methods
+    _e("Gaussian Process Regression", "bayesian-inference",
+       "tabular-data time-series numeric-prediction posterior labelled nonlinear small-n uncertainty-needed",
+       "regression with calibrated uncertainty; the surrogate in Bayesian optimisation",
+       ["a kernel encoding smoothness", "n up to a few thousand for exact inference"],
+       "O(n^3) to fit; O(n) mean and O(n^2) variance per prediction", "O(n^2)"),
+    _e("Bayesian Network", "bayesian-inference",
+       "probabilistic-model tabular-data posterior known-dependencies uncertainty-needed",
+       "probabilities of unknowns given evidence, over a known dependency graph; diagnosis",
+       ["a DAG of dependencies and conditional probability tables",
+        "exact inference is exponential in treewidth; approximate otherwise"],
+       "O(n d^(w+1)) by variable elimination for treewidth w and d values per variable", "O(n d^(w+1))"),
+    _e("MCMC", "bayesian-inference", "probabilistic-model posterior uncertainty-needed latent-variables",
+       "samples from a posterior known up to a constant (Metropolis-Hastings, Gibbs, HMC)",
+       ["the unnormalised density can be evaluated (and differentiated, for HMC)",
+        "convergence checked (R-hat, effective sample size)"],
+       "Metropolis-Hastings: O(samples x density cost); HMC: O(samples x leapfrog steps x gradient cost)",
+       "O(samples x parameters)"),
+    _e("Variational Inference", "bayesian-inference",
+       "probabilistic-model posterior uncertainty-needed latent-variables large-n approximate-ok",
+       "fast approximate posterior by optimising a simpler distribution",
+       ["a chosen approximating family; it tends to underestimate variance"],
+       "O(iterations x ELBO gradient cost)", "O(variational parameters)"),
+    _e("EM (Expectation-Max)", "expectation-maximisation",
+       "probabilistic-model tabular-data model-parameters latent-variables",
+       "maximum-likelihood parameters with latent variables or missing data",
+       ["E-step tractable",
+        "likelihood never decreases; under regularity conditions it converges to a stationary point (local "
+        "optimum or saddle): several initialisations"],
+       "O(iterations x E-step and M-step cost)", "O(n x latent states)"),
 
-    # Reinforcement Learning
-    _a("Q-Learning",              T.OPTIMIZATION, T.TEMPORAL, T.DISCRETE),
-    _a("Policy Gradient",         T.OPTIMIZATION, T.GRADIENT_BASED, T.NEURAL_NETWORK, T.CONTINUOUS),
-    _a("MCTS",                    T.TREE, T.SEARCH, T.RANDOMIZED, T.HEURISTIC),
-    _a("PPO",                     T.OPTIMIZATION, T.GRADIENT_BASED, T.NEURAL_NETWORK, T.LARGE_SCALE),
-
-    # Additional
-    _a("LSH",                     T.HIGH_DIMENSIONALITY, T.SEARCH, T.HASHING, T.APPROXIMATION, T.SIMILARITY, T.LARGE_SCALE),
-    _a("MinHash",                 T.SET, T.SIMILARITY, T.HASHING, T.APPROXIMATION),
-    _a("SimHash",                 T.TEXT, T.SIMILARITY, T.HASHING, T.APPROXIMATION),
-    _a("Apriori / FP-Growth",     T.TABLE, T.SET, T.PATTERN_MATCHING, T.FREQUENCY, T.DISCRETE),
+    # Reinforcement learning
+    _e("Q-Learning", "reinforcement-learning", "environment action-choice discrete-actions",
+       "learn action values by trial and error, without a model of the environment",
+       ["discrete actions", "enough exploration", "tables need few states; larger state spaces need function "
+        "approximation (DQN)"],
+       "O(|A(s')|) per update with a table, for the max over the next state's actions",
+       "O(states x actions) with a table"),
+    _e("Policy Gradient", "reinforcement-learning", "environment action-choice continuous-actions discrete-actions",
+       "learn a parameterised policy directly (REINFORCE, actor-critic)",
+       ["a differentiable policy", "high-variance gradients: baselines and many episodes"],
+       "O(episode length x network cost) per episode", "O(policy parameters)"),
+    _e("PPO", "reinforcement-learning", "environment action-choice continuous-actions discrete-actions",
+       "stable, default policy-gradient method with clipped updates",
+       ["many environment interactions", "hyperparameters tuned (clip range, epochs, batch size)"],
+       "O(epochs x batch x network cost) per update", "O(rollout buffer + parameters)"),
 )
+
+
+# ---------------------------------------------------------------------- load
+
+
+def load() -> Catalogue:
+    """Build the catalogue from the data above, raising CatalogueError on every rule it breaks."""
+    problems: List[str] = []
+    vocabulary: Dict[str, Tag] = {}
+    for category, definitions in _VOCABULARY.items():
+        for name, meaning in definitions:
+            if name in vocabulary:
+                problems.append("tag %r is defined twice" % name)
+            vocabulary[name] = Tag(name, category, meaning)
+
+    paradigms = set(_PARADIGMS)
+    entries: List[Entry] = []
+    seen_names: Set[str] = set()
+    for raw in _ENTRIES:
+        if raw.name.lower() in seen_names:
+            problems.append("entry %r is defined twice" % raw.name)
+        seen_names.add(raw.name.lower())
+        if raw.paradigm not in paradigms:
+            problems.append("%s: unknown paradigm %r (closest: %s)" % (
+                raw.name, raw.paradigm, ", ".join(difflib.get_close_matches(raw.paradigm, _PARADIGMS)) or "none"))
+        tags: List[Tag] = []
+        for word in raw.tags.split():
+            tag = vocabulary.get(word)
+            if tag is None:
+                problems.append("%s: unknown tag %r (closest: %s)" % (
+                    raw.name, word, ", ".join(difflib.get_close_matches(word, list(vocabulary))) or "none"))
+            else:
+                tags.append(tag)
+        categories = {t.category for t in tags}
+        for category in (Category.INPUT, Category.OUTPUT):
+            if category not in categories:
+                problems.append("%s: carries no %s tag" % (raw.name, category.title.lower()))
+        for field, text in zip(raw._fields, raw):
+            for line in ([text] if isinstance(text, str) else list(text)):
+                if not line:
+                    problems.append("%s: field %r is empty" % (raw.name, field))
+                elif not line.isascii():
+                    # Output goes to consoles whose encoding may not be UTF-8 (cp1252 on Windows).
+                    problems.append("%s: field %r is not ASCII" % (raw.name, field))
+        entries.append(Entry(raw.name, raw.paradigm, frozenset(tags), raw.use, raw.needs, raw.time, raw.space))
+
+    carried = {tag.name for entry in entries for tag in entry.tags}
+    problems.extend("tag %r is carried by no entry" % name for name in vocabulary if name not in carried)
+    used_paradigms = {entry.paradigm for entry in entries}
+    problems.extend("paradigm %r has no entry" % p for p in _PARADIGMS if p not in used_paradigms)
+
+    if problems:
+        raise CatalogueError("catalogue is invalid:\n  " + "\n  ".join(problems))
+    return Catalogue(vocabulary, _PARADIGMS, tuple(entries))
+
+
+CATALOGUE = load()
