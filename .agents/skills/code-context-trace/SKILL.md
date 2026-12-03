@@ -1,22 +1,34 @@
 ---
 name: code-context-trace
-description: "Must load before tracing variable origins, callee definitions, or implicit invariants over a code range. Do not perform such tracing without this skill."
+description: "Must load before tracing variable origins, callee definitions, or implicit invariants over a Python or Rust code range. Do not perform such tracing without this skill."
 ---
 
 # Code Context Trace
 
-Use the deterministic AST tracer instead of manual search when asked for variable origins, actual callees, or implicit invariants; before editing a non-trivial range whose origins/callees are not visible; or before correctness reasoning inside unseen decorators, `with`, or `try`. Skip a fully self-contained range whose symbols are all defined within it.
+`scripts/trace.py` reads the syntax tree of a Python or Rust file and reports, for a range of its lines, where each name used there is bound, which definition each call reaches, and the invariants around the range: in Python, enclosing `with` and `try` blocks, asserts, decorators, annotations, resource pairings, hazards and side effects; in Rust, `unsafe`, `?`, panic surfaces, mutable bindings, annotations, lifetimes, `cfg`, attribute macros, I/O macros and mutating methods. Each answer is a chain of steps through imports, re-exports and classes, each step at a file and line of the project, the last at the definition reached; an inherited method's is in the base that defines it.
 
-Run:
+## When to trace
 
-`python scripts/trace.py <file> <range> [--lang python|rust] [--project-root <dir>] [--json]`
+The tracer is the first lookup for a range:
 
-- `<file>`: absolute or workspace-relative source path.
-- `<range>`: `L10-L25`, `10-25`, `10:25`, or `L10` (`L10-L10`).
-- `--lang`: override extension-first, shebang-fallback detection.
-- `--project-root`: override upward discovery by `pyproject.toml`, `setup.py`, `setup.cfg`, `Pipfile`, `requirements.txt`, `Cargo.toml`, `.git`, or `.hg`.
-- `--json`: use only for a tool caller; default Markdown omits empty sections.
+- when the task asks where its names come from, which functions its calls reach, or what holds around it implicitly;
+- before the range is edited, when names or calls in it are defined in code not yet read;
+- before the correctness of code under a decorator, `with` or `try` is judged, when that construct's definition has not been read.
 
-Read `references/output.md` when interpreting a report section or judging how far resolution reached. Read `references/languages/<lang>.md` for toolchain requirements before a language's first run in a workspace, and for limitations whenever its results look wrong. An unsupported language prints `unsupported language for <file>` and exits 2.
+A range whose names are all defined inside it is read as it stands.
 
-Do not paraphrase tracer output; cite its `L<n>` references in follow-ups.
+## Run
+
+```
+python <base>/scripts/trace.py <file> <range>
+```
+
+`<base>` is this skill's base directory, and `--help` lists the range forms and options. Every run needs Python 3.8 or later. A Rust file also needs `cargo` from Rust 1.70 or later (tested through 1.94): a Rust trace that finds no binary in `scripts/rust_tracer/target/release/` first builds one with `cargo build --release`, downloading its crates, so that run gets the wait of a release build; later runs reuse the binary.
+
+The range covers the lines in question, and the trace adds what encloses them: the scope chain and the enclosing function's parameters and annotations, and in Python also the enclosing `with` and `try` blocks, the function's asserts up to the range's end, and the decorators of enclosing functions and classes, resolved to their definitions. A call's chain is printed step by step only when the call's line is in the range; a variable assigned from a call outside it leads straight to the class that call instantiates. The range therefore includes the line of each call whose path is needed, a `with` line among them when its context manager's definition is.
+
+## Read
+
+Each fact drawn from a trace is cited in follow-ups by the `L<n>` reference the trace prints for it, as `pkg/service.py:L9`, so the next reader opens the line the fact stands on.
+
+When a chain stops short of a definition, or a result looks incomplete or wrong, read [reach.md](references/reach.md).
