@@ -1,26 +1,12 @@
-# Blind Reconstruction
+# Blind Audit
 
-**Author holds:** baseline + contract. **Auditor sees:** candidate only. **Author decides:** equivalence.
+The writer still holds the conversation, the intent and the sources, so cannot read the text as its readers will. Each arrival in the contract's list is therefore read by a separate agent that holds only what that reader holds, and what it reports the text gave it is compared with what the text must give.
 
-## Isolation
+An arrival is read when it has no report yet, or when a change since its last report touches a place that report's Path lists. For each such arrival:
 
-Dispatch a fresh subagent whose entire prompt is the text of [auditor-prompt.md](references/auditor-prompt.md) followed by the candidate. Pick the agent type with the fewest tools the harness offers; tool access it cannot remove is restricted only by that prompt.
-
-Send the candidate alone. Do not attach its source path, original text, surrounding context, skill identity, author intent, or evaluation hints. Preserve names and references that are part of the candidate itself; stripping them would audit a different candidate.
-
-No subagent available → retain the baseline and report the limitation. Self-review is not independent reconstruction.
-
-## Comparison
-
-| Reconstruction | Check against the author's recorded contract |
-| --- | --- |
-| Purpose and facts | Same claims and scope |
-| Requirements and prohibitions | Same normative strength |
-| Preconditions, postconditions, ordering, stops, exceptions, failures | Same behavior boundaries |
-| Ambiguities | No newly unresolved meaning |
-
-Compare claim-by-claim using the shared contract's acceptance gate. The reconstruction is evidence, not authority: it cannot establish factual truth, required rhetorical value, correct rendering, or successful reference resolution by itself.
-
-A pointer establishes a reference, not the contents behind it. Verify the target's accessibility and contract separately; never infer equivalence from an opaque link. Judge the candidate in its intended integration after the isolated check, without feeding that integration back to the auditor.
-
-Use the retry and stop rules in [audit.md](references/audit.md); this reference does not start another audit pass.
+1. Write down the reading the text must give this reader, in the four parts that end [references/auditor.md](references/auditor.md), as their report would state it if the text carried everything; its Open points hold only the uncertainties the text itself states. This is the record the report is compared with.
+2. Start an agent for this arrival alone, and send it these three fields, followed by the content of `references/auditor.md` verbatim:
+   - `Text:` the workspace path of the draft; for a text with no file yet, such as a commit message, the text itself and where it will be shown.
+   - `Arrival:` where this reader comes from, and the point in the text where they enter.
+   - `Task:` the work this reader is in the middle of when they arrive, as one concrete case described from the reader's side.
+3. When the report returns, read and run [references/blind-findings.md](references/blind-findings.md).
