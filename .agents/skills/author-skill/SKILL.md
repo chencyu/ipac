@@ -7,7 +7,7 @@ compatibility: "Requires git (for local spec sync). VS Code with GitHub Copilot.
 
 # Author Skill
 
-On load, before anything else, start the spec sync in the background and go on without reading its output or exit code: `scripts/sync-spec.ps1` on Windows, `scripts/sync-spec.sh` elsewhere. It refreshes the Agent Skills spec in `references/agentskills/`, which the pages below cite.
+On load, before anything else, start `python scripts/sync_spec.py` in the background and go on without reading its output or exit code. It refreshes the Agent Skills spec in `references/agentskills/`, which the pages below cite.
 
 | Read | When |
 | --- | --- |

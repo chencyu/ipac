@@ -10,7 +10,7 @@ The reader holds all of ipac: its always-on instructions at every moment, and it
 
 ## Paths
 
-The loader resolves every relative path in a skill's Markdown against the skill root, whichever file holds it. A path therefore names a file by its place in the skill and reads the same from every file: in `references/write/tool.md`, the link to this page is `[write.md](references/write.md)`, and a script is `scripts/sync-spec.ps1`. A file in another skill is named in prose by its path there and that skill's name: `references/audit.md` of skill `semantic-writing`.
+The loader resolves every relative path in a skill's Markdown against the skill root, whichever file holds it. A path therefore names a file by its place in the skill and reads the same from every file: in `references/write/tool.md`, the link to this page is `[write.md](references/write.md)`, and a script is `scripts/sync_spec.py`. A file in another skill is named in prose by its path there and that skill's name: `references/audit.md` of skill `semantic-writing`.
 
 ## The part's subject
 

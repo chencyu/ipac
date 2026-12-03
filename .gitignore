@@ -5,3 +5,4 @@
 /.agents/skills/code-context-trace/scripts/rust_tracer/Cargo.lock
 __pycache__/
 .vscode/
+/.agents/skills/*/tests/

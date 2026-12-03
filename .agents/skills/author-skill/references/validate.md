@@ -1,9 +1,8 @@
 # Validating a Skill
 
-After every edit to a skill, before the next, and whenever validating one:
+This run establishes that the skill you edited is valid before your next edit: the validator finds no defect in it, and VS Code shows no diagnostic in the files you edited. You drive every step.
 
-1. Run the validator with the skill's absolute path: `scripts/validate-cli.ps1 <path>` on Windows, `scripts/validate-cli.sh <path>` elsewhere. It installs `skills-ref` from `references/agentskills/skills-ref/` and runs `skills-ref validate`, which checks the frontmatter against the spec, `name` against the directory included.
-2. Read each line it reports. A skill carrying `user-invocable` fails with the line `Unexpected fields in frontmatter: user-invocable. …`: the spec omits a field ipac sets on purpose ([frontmatter.md](references/frontmatter.md)), so that line and the failure it causes stand. Every other line is fixed, and the validator run again.
-3. Read VS Code's diagnostics for each edited file, and fix each.
-4. Open every relative path and link in each edited file joined to the skill root, and find each heading anchor it names; each that does not resolve is fixed in the form [Paths](references/write.md#paths) gives.
-5. Count each edited file's lines against [Length](references/shape.md#length).
+1. Run `python scripts/validate.py <skill directory>` with Python 3.8 or later, on the directory of the skill you edited, wherever it sits. The step is done when it prints `Clean: no defect.` Each `cue` it lists is a judgement left to you: its message says what to weigh, and you act on it or let it stand.
+2. Read VS Code's diagnostics for each file you edited, and fix each; the validator does not check what they report.
+
+A fix at either step is an edit to the skill, so the run starts again at step 1. It ends on a pass through both steps that changes nothing.
