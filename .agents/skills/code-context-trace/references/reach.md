@@ -8,14 +8,13 @@ Resolution stays inside the `Project root` printed in the header. For Python it 
 
 ## Python
 
-Chains follow `import pkg.mod`; `from pkg.mod import X` through re-exports and import cycles; `from pkg import submod`; package-relative imports; a name assigned from a class call to that class; and a method to its definition in the class or, recursively, its bases.
+Chains follow `import pkg.mod`; `from pkg.mod import X` through re-exports and import cycles; `from pkg import submod`; package-relative imports; a name to the class of its value, which is the enclosing class for a method's `self` or `cls`, the class a parameter's annotation names, the class a call instantiates, or the class the called function's return annotation names; and a method to its definition in that class or, recursively, its bases.
 
 | Chain ends at | Cause | Next move |
 | --- | --- | --- |
 | `external m` | `m` is not under the root: stdlib, third-party, or project code beyond the root | read `m`, or widen the root |
 | `unresolved x` | no statement in scope binds `x`: a `from m import *` supplies it, or reflection does (`globals()`, `setattr`, `exec`), or nothing does | read the modules the file star-imports, then its reflection calls |
 | `unresolved x in f`, `unresolved C.x in f` | `f` binds no top-level or class-level `x`: it comes from a star import there, a dynamic attribute or `getattr`, or a binding inside a function | read `f` |
-| a `param` step, or an `assign` from anything but a class call | the receiver's class is not known statically: `self`, a parameter (its annotation is not read), a value a call returns | take the class from the enclosing class, the annotation, or the called function's return, and read the method there |
 | `unresolved <computed-callee>` | the callee is an expression rather than a name or dotted path, as in `A().a()` or `handlers[k]()` | trace or read the expression's parts |
 | `(cycle detected)` | an import cycle | the steps before it stand |
 | `(max depth)` | the chain exceeds the depth limit | trace again at the last step's file and line |

@@ -458,11 +458,13 @@ class Resolver:
             return sorted(scope.bindings[name], key=lambda b: b.lineno)[0]
         return None
 
-    def find_scope_at(self, root: Scope, kind: str, lineno: int) -> Scope | None:
+    def find_scope_at(
+        self, root: Scope, kind: str, lineno: int, name: str | None = None
+    ) -> Scope | None:
         for ch in root.children:
-            if ch.kind == kind and ch.lineno == lineno:
+            if ch.kind == kind and ch.lineno == lineno and name in (None, ch.name):
                 return ch
-            r = self.find_scope_at(ch, kind, lineno)
+            r = self.find_scope_at(ch, kind, lineno, name)
             if r is not None:
                 return r
         return None
@@ -473,7 +475,7 @@ class Resolver:
 @dataclass
 class Step:
     kind: str            # binding | module-file | instance | external | unresolved |
-                         # star-import | cycle | depth-limit | builtin
+                         # star-import | cycle | depth-limit | builtin | unknown-class
     file: str = ""       # absolute path; converted to display at render time
     lineno: int | None = None
     name: str = ""
@@ -559,6 +561,171 @@ def _lookup_in_class_chain(
     return None
 
 
+def _lookup_class_attr(
+    class_file: Path, class_lineno: int, attr: str, resolver: Resolver
+) -> tuple[Path, Scope, Binding] | None:
+    """Find `attr` in the class defined at `class_file:class_lineno` or its bases."""
+    parsed = resolver.parse(class_file)
+    if parsed is None:
+        return None
+    cls_scope = resolver.find_scope_at(parsed[1], "class", class_lineno)
+    if cls_scope is None:
+        return None
+    return _lookup_in_class_chain(cls_scope, class_file, attr, resolver)
+
+
+def _ends_at(steps: list[Step], binding_kind: str) -> Step | None:
+    """Return the chain's last step when it is a binding of `binding_kind`."""
+    last = steps[-1]
+    if last.kind == "binding" and last.binding_kind == binding_kind:
+        return last
+    return None
+
+
+def _step_brief(step: Step) -> str:
+    if step.kind == "binding":
+        return f"{step.binding_kind} `{step.name}`"
+    if step.kind == "unknown-class":
+        return f"`{step.name}` of unknown class"
+    return f"{step.kind} `{step.name}`" if step.name else step.kind
+
+
+def _instance_of(class_def: Step, detail: str) -> Step:
+    return Step(
+        kind="instance",
+        file=class_def.file,
+        lineno=class_def.lineno,
+        name=class_def.name,
+        detail=detail,
+    )
+
+
+def _annotation_class(
+    annotation: ast.expr,
+    label: str,
+    scope: Scope,
+    file: Path,
+    resolver: Resolver,
+    max_depth: int,
+) -> tuple[Step | None, str]:
+    """Return the class-def step `annotation` names, or None and why it names none.
+    `label` names the annotation in that reason."""
+    node = annotation
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        try:
+            node = ast.parse(node.value.strip(), mode="eval").body
+        except SyntaxError:
+            return None, f"{label} names no single class"
+    parts = _attr_path(node)
+    if parts is None:
+        return None, f"{label} names no single class"
+    steps = resolve_path(scope, file, parts, resolver, max_depth)
+    class_def = _ends_at(steps, "class-def")
+    if class_def is None:
+        return None, f"{label} ends at {_step_brief(steps[-1])}"
+    return class_def, ""
+
+
+_IMPLICIT_CLASSMETHODS = frozenset({"__new__", "__init_subclass__", "__class_getitem__"})
+
+
+def _param_class(
+    param: Binding, fn_scope: Scope, file: Path, resolver: Resolver, max_depth: int
+) -> tuple[Step | None, str]:
+    """Return the instance step for the class of a parameter's value: the enclosing
+    class for a method's first parameter, else the parameter's annotation.
+    Return None and why when that class is unknown."""
+    fn = fn_scope.node
+    owner = fn_scope.parent
+    if (
+        isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and owner is not None
+        and owner.kind == "class"
+    ):
+        positional = list(fn.args.posonlyargs) + list(fn.args.args)
+        decorators = {".".join(p) for p in map(_attr_path, fn.decorator_list) if p}
+        if positional and positional[0] is param.node and "staticmethod" not in decorators:
+            owner_def = Step(kind="binding", file=str(file), lineno=owner.lineno, name=owner.name)
+            if "classmethod" in decorators or fn.name in _IMPLICIT_CLASSMETHODS:
+                return _instance_of(owner_def, f"class `{owner.name}`, the enclosing class"), ""
+            return _instance_of(
+                owner_def, f"instance of class `{owner.name}`, the enclosing class"
+            ), ""
+    if param.detail:
+        return None, f"`{param.name}` is a variadic parameter ({param.detail})"
+    arg = param.node
+    if not isinstance(arg, ast.arg) or arg.annotation is None:
+        return None, f"parameter `{param.name}` has no annotation"
+    parsed = resolver.parse(file)
+    label = f"annotation `{_src(parsed[2], arg.annotation)}`" if parsed else "annotation"
+    class_def, why = _annotation_class(
+        arg.annotation, label, owner or fn_scope, file, resolver, max_depth
+    )
+    if class_def is None:
+        return None, why
+    return _instance_of(
+        class_def, f"instance of class `{class_def.name}`, the annotation of `{param.name}`"
+    ), ""
+
+
+def _return_class(
+    fn_def: Step, resolver: Resolver, max_depth: int
+) -> tuple[Step | None, str]:
+    """Return the instance step for the class the function at `fn_def` is annotated
+    to return, or None and why that class is unknown."""
+    fn_file = Path(fn_def.file)
+    parsed = resolver.parse(fn_file)
+    fn_scope = (
+        resolver.find_scope_at(parsed[1], "function", fn_def.lineno or 0, fn_def.name)
+        if parsed else None
+    )
+    if fn_scope is None or not isinstance(
+        fn_scope.node, (ast.FunctionDef, ast.AsyncFunctionDef)
+    ) or fn_scope.node.returns is None:
+        return None, f"`{fn_def.name}` has no return annotation"
+    returns = fn_scope.node.returns
+    label = f"return annotation `{_src(parsed[2], returns)}` of `{fn_def.name}`"
+    class_def, why = _annotation_class(
+        returns, label, fn_scope.parent or fn_scope, fn_file, resolver, max_depth
+    )
+    if class_def is None:
+        return None, why
+    return _instance_of(
+        class_def,
+        f"instance of class `{class_def.name}`, the return annotation of `{fn_def.name}`",
+    ), ""
+
+
+def _assigned_class(
+    binding: Binding, scope: Scope, file: Path, resolver: Resolver, max_depth: int
+) -> tuple[Step | None, str]:
+    """Return the instance step for the class of an assigned value: the class a call
+    instantiates, or the class its callee's return annotation names.
+    Return None and why when that class is unknown."""
+    node = binding.node
+    assert isinstance(node, ast.Assign)
+    parsed = resolver.parse(file)
+    source = parsed[2] if parsed else ""
+    if not isinstance(node.value, ast.Call):
+        return None, f"`{binding.name}` is assigned from `{_src(source, node.value)}`, not a call"
+    callee = _src(source, node.value.func)
+    call_parts = _attr_path(node.value.func)
+    if call_parts is None:
+        return None, f"callee `{callee}` is a computed expression"
+    callee_steps = resolve_path(scope, file, call_parts, resolver, max_depth)
+    class_def = _ends_at(callee_steps, "class-def")
+    if class_def is not None:
+        return _instance_of(class_def, f"instance of class `{class_def.name}`"), ""
+    fn_def = _ends_at(callee_steps, "function-def")
+    if fn_def is not None:
+        return _return_class(fn_def, resolver, max_depth)
+    return None, f"callee `{callee}` ends at {_step_brief(callee_steps[-1])}"
+
+
+# Binding kinds whose value's class can be read, each mapped to its reader.
+_VALUE_CLASS = {"param": _param_class, "assign": _assigned_class}
+
+
 def resolve_path(
     scope: Scope,
     file: Path,
@@ -566,8 +733,10 @@ def resolve_path(
     resolver: Resolver,
     max_depth: int = _MAX_DEPTH,
 ) -> list[Step]:
-    """Resolve a dotted name path. Follows imports cross-file (project-local),
-    class instantiations to class definitions, and class attributes to methods."""
+    """Resolve a dotted name path. Follows imports cross-file (project-local), a
+    value's class (a class call, a callee's return annotation, a parameter's
+    annotation, or the enclosing class of a method's first parameter), and class
+    attributes to methods."""
     if not parts:
         return []
 
@@ -706,69 +875,41 @@ def resolve_path(
             _, cur_scope, _ = mod_parsed
             continue
 
-        if bk == "assign":
-            node = cur_binding.node
-            if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call):
-                call_parts = _attr_path(node.value.func)
-                if call_parts is not None:
-                    callee_steps = resolve_path(
-                        cur_scope, cur_file, call_parts, resolver,
-                        max_depth=max(2, max_depth - 2),
-                    )
-                    class_def: Step | None = None
-                    for s in callee_steps:
-                        if s.kind == "binding" and s.binding_kind == "class-def":
-                            class_def = s
-                    if class_def is not None and class_def.file:
-                        steps.append(Step(
-                            kind="instance",
-                            file=class_def.file,
-                            lineno=class_def.lineno,
-                            name=class_def.name,
-                            detail=f"instance of class `{class_def.name}`",
-                        ))
-                        if not remaining:
-                            return steps
-                        cls_file = Path(class_def.file)
-                        cls_parsed = resolver.parse(cls_file)
-                        if cls_parsed is None:
-                            return steps
-                        _, cls_mod, _ = cls_parsed
-                        cls_scope = resolver.find_scope_at(
-                            cls_mod, "class", class_def.lineno or 0
-                        )
-                        if cls_scope is None:
-                            return steps
-                        attr = remaining.pop(0)
-                        looked = _lookup_in_class_chain(
-                            cls_scope, cls_file, attr, resolver
-                        )
-                        if looked is None:
-                            steps.append(Step(
-                                kind="unresolved",
-                                file=str(cls_file),
-                                name=f"{class_def.name}.{attr}",
-                            ))
-                            return steps
-                        nf, nscope, nb = looked
-                        cur_file = nf.resolve()
-                        cur_scope = nscope
-                        cur_binding = nb
-                        continue
-            return steps
+        if bk in _VALUE_CLASS:
+            instance, unknown_why = _VALUE_CLASS[bk](
+                cur_binding, cur_scope, cur_file, resolver, max_depth - 2
+            )
+            if instance is None:
+                if remaining:
+                    steps.append(Step(
+                        kind="unknown-class", name=cur_binding.name, detail=unknown_why
+                    ))
+                return steps
+            steps.append(instance)
+            if not remaining:
+                return steps
+            attr = remaining.pop(0)
+            looked = _lookup_class_attr(
+                Path(instance.file), instance.lineno or 0, attr, resolver
+            )
+            if looked is None:
+                steps.append(Step(
+                    kind="unresolved",
+                    file=instance.file,
+                    name=f"{instance.name}.{attr}",
+                ))
+                return steps
+            nf, nscope, nb = looked
+            cur_file = nf.resolve()
+            cur_scope = nscope
+            cur_binding = nb
+            continue
 
         if bk == "class-def":
             if not remaining:
                 return steps
-            mod_parsed = resolver.parse(cur_file)
-            if mod_parsed is None:
-                return steps
-            _, mod_scope, _ = mod_parsed
-            cls_scope = resolver.find_scope_at(mod_scope, "class", cur_binding.lineno)
-            if cls_scope is None:
-                return steps
             attr = remaining.pop(0)
-            looked = _lookup_in_class_chain(cls_scope, cur_file, attr, resolver)
+            looked = _lookup_class_attr(cur_file, cur_binding.lineno, attr, resolver)
             if looked is None:
                 steps.append(Step(
                     kind="unresolved",
@@ -782,7 +923,7 @@ def resolve_path(
             cur_binding = nb
             continue
 
-        # function-def, param, annassign, augassign, for-target, with-target,
+        # function-def, annassign, augassign, for-target, with-target,
         # except-as, global-decl, nonlocal-decl — chain terminates here.
         return steps
 
@@ -1345,6 +1486,8 @@ def _fmt_step(s: dict[str, Any]) -> str:
         return f"→ external `{name}`"
     if k == "builtin":
         return f"→ builtin `{name}`"
+    if k == "unknown-class":
+        return f"→ class of `{name}` unknown: {detail}"
     if k == "unresolved":
         return f"→ unresolved `{name}`" + (f" in {file}" if file else "")
     if k == "star-import":
