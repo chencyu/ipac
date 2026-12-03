@@ -1,6 +1,6 @@
 # Converging the Body
 
-An observation leaves the body only once its reader re-derives it from the result: the reader who met it, at its moment, holding the result as placed and nothing of the source. Readers who never saw the source test this, through the blind read of skill `semantic-writing`: run its `references/blind-audit.md` on the result, each arrival entering at the home that serves its moment, with these Tasks:
+An observation leaves the body only once its reader re-derives it from the result: the reader who met it, at its moment, holding the result as placed and nothing of the source. Readers who never saw the source test this: run `references/blind-audit.md` of skill `semantic-writing` on the result, each arrival entering at the home that serves its moment, with these Tasks:
 
 | Test | Task | Record the report is compared with |
 | --- | --- | --- |
