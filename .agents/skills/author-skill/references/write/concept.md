@@ -6,7 +6,7 @@ The part opens on the law: the one statement its moves derive from, stated as wh
 
 Each further sentence is a consequence the reader would not derive unaided, or a measured fact or stated requirement the law rests on, carrying its ground.
 
-The terms hold across domains. An example enters where the law's reach is not visible from its terms, and examples drawn from unlike domains show the law unchanged across them.
+The terms hold across domains. An example enters where the law's reach is not visible from its terms, as a minimal synthetic instance stripped of its originating episode; examples drawn from unlike domains show the law unchanged across them.
 
 The verdict on each case is the reader's, reached with the law and the facts of the scene they hold.
 

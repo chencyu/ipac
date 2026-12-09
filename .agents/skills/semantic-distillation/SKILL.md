@@ -36,6 +36,16 @@ The core sits at the highest level of abstraction at which it still forces speci
 
 Three corrections in a data pipeline's sessions (zero-pad the run number in output filenames, write dates in log names as YYYY-MM-DD, prefix migration files with a timestamp) distill to: a file the pipeline writes is named so that sorting the names as text orders the files as they were produced. The core forces all three, and gives the act for a case none of them raised: a file named by version pads each version component.
 
+## Strip the origin
+
+Each detail from a source episode—a specific repository, file, ticket, run, tool setup, or real payload—enters the distilled result only to the degree it changes the act:
+
+1. **Omit** episode details that carry no causal weight for the core.
+2. **Generalize** a causal condition to the invariant property of the domain that still forces the act.
+3. **Synthesize** a minimal, self-contained example or typed placeholder whenever concrete structure is needed to make the core's reach visible.
+
+Every statement and example then holds in a clean domain context: an independent reader holding no part of the originating episode derives and applies the same act.
+
 ## Place and converge
 
 | Read | When |
