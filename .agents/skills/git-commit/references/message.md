@@ -18,7 +18,7 @@ After one blank line, wrapped at 72 characters, the body states the parts the ac
 
 ## Trailers
 
-After one more blank line come references that still resolve when history is read: `Fixes:` with the commit that introduced the problem, in the form `git log -1 --abbrev=12 --format='%h ("%s")' <commit>` prints; `Closes:` with the tracker issue the change resolves. `Signed-off-by:` lines, where step 6 of `SKILL.md` adds them, come last.
+After one more blank line come references that still resolve when history is read: `Fixes:` with the commit that introduced the problem, in the form `git log -1 --abbrev=12 --format='%h ("%s")' <commit>` prints; `Closes:` with the tracker issue the change resolves.
 
 ```text
 config: reject empty keys in section headers
