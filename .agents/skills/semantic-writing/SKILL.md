@@ -1,7 +1,6 @@
 ---
 name: semantic-writing
 description: "Must load before writing or revising files or commit messages for human or AI readers. Do not write or revise such content without this skill."
-user-invocable: false
 ---
 
 # Semantic Writing

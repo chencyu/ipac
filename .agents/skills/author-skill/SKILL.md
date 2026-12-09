@@ -1,7 +1,6 @@
 ---
 name: author-skill
 description: "Must load when creating, editing, reviewing, or validating any agent skill (SKILL.md). Do not author skills without this skill."
-user-invocable: false
 compatibility: "Requires git (for local spec sync). VS Code with GitHub Copilot. (Optional)"
 ---
 

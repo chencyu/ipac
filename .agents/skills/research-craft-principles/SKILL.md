@@ -1,7 +1,6 @@
 ---
 name: research-craft-principles
 description: "Must load before conducting research, writing analysis, or designing experiments. Do not produce research or analytical work without this skill."
-user-invocable: false
 ---
 
 # Research Craft Principles

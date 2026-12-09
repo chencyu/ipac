@@ -1,7 +1,6 @@
 ---
 name: semantic-distillation
 description: "Must load before distilling or consolidating content, whether memories, rules, docs, or sessions. Do not distill content without this skill."
-user-invocable: true
 ---
 
 # Semantic Distillation

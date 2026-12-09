@@ -1,7 +1,6 @@
 ---
 name: search-grounded-response
 description: "Must load before stating any fact, whether from the web, files, code, or tool output. Do not state facts without this skill."
-user-invocable: false
 ---
 
 # Search-Grounded Response

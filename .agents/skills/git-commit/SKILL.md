@@ -1,7 +1,6 @@
 ---
 name: git-commit
 description: "Must load before writing a git commit message, staging changes, or splitting commits. Do not write commit messages without this skill."
-user-invocable: false
 ---
 
 # Git Commit

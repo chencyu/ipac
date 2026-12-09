@@ -1,7 +1,6 @@
 ---
 name: code-craft-principles
 description: "Must load before writing, reviewing, or refactoring any code. Do not produce or evaluate code without this skill."
-user-invocable: false
 ---
 
 # Code Craft Principles

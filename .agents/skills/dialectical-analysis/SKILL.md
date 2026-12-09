@@ -1,7 +1,6 @@
 ---
 name: dialectical-analysis
 description: "Must load when analyzing arguments, claims, or proposed solutions. Do not evaluate arguments or claims without this skill."
-user-invocable: false
 ---
 
 # Dialectical Analysis
